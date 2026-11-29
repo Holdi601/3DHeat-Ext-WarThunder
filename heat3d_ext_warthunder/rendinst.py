@@ -149,18 +149,12 @@ class Resource:
     impostor: bool
     _cache: dict = field(default_factory=dict)
 
-    def buffers(self, i: int) -> tuple[np.ndarray, np.ndarray]:
-        """Vertex positions (n, 3) and the index list of vertex buffer `i`."""
-        if i not in self._cache:
+    def _raw(self, i: int) -> tuple[np.ndarray, np.ndarray]:
+        """Vertex buffer `i` as stored ((n, stride) bytes) and its index list."""
+        key = ("raw", i)
+        if key not in self._cache:
             vd = self.vdata[i]
             vb = np.frombuffer(self.stream, np.uint8, vd.verts * vd.stride, vd.at).reshape(vd.verts, vd.stride)
-            at, pos = 0, None
-            for t, usage, _ui in vd.decl:
-                if usage == _USAGE_POS and pos is None:
-                    pos = _channel(vb, at, t)[:, :3]
-                at += _TYPE_BYTES.get(t, 0)
-            if pos is None:
-                raise RendInstError(f"{self.name}: vertex buffer {i} has no position")
             ib_at = vd.at + vd.verts * vd.stride
             wide = bool(vd.flags & _VDATA_I32) or (vd.verts > 65536 and not vd.flags & 0x20)
             count = vd.idx_bytes // (4 if wide else 2)
@@ -168,8 +162,83 @@ class Resource:
                 idx = decode_index_sequence(self.stream[ib_at : ib_at + vd.packed], count)
             else:
                 idx = np.frombuffer(self.stream, "<u4" if wide else "<u2", count, ib_at).astype(np.uint32)
-            self._cache[i] = (pos, idx)
-        return self._cache[i]
+            self._cache[key] = (vb, idx)
+        return self._cache[key]
+
+    def _position_channel(self, i: int) -> tuple[int, int] | None:
+        """(type, byte offset) of the position channel vertex buffer `i` declares."""
+        at = 0
+        for t, usage, _ui in self.vdata[i].decl:
+            if usage == _USAGE_POS:
+                return t, at
+            at += _TYPE_BYTES.get(t, 0)
+        return None
+
+    def _layouts(self, i: int) -> list[tuple[int, int]]:
+        """The position layouts an element of vertex buffer `i` may use: the buffer's own first, then those the
+        resource's other buffers of the same stride declare, then the two the game's meshes use (float3, half4)."""
+        stride = self.vdata[i].stride
+        out = []
+        for k in [i] + [k for k in range(len(self.vdata)) if k != i and self.vdata[k].stride == stride]:
+            c = self._position_channel(k)
+            if c is not None and c not in out:
+                out.append(c)
+        for c in ((_FLOAT3, 0), (_HALF4, 0)):
+            if c not in out and c[1] + _TYPE_BYTES[c[0]] <= stride:
+                out.append(c)
+        return out
+
+    def _inside(self, p: np.ndarray, slack: float) -> np.ndarray:
+        """Which points lie within the resource's box, grown by `slack` times its largest side (and 5 cm)."""
+        lo, hi = np.asarray(self.box[0], np.float64), np.asarray(self.box[1], np.float64)
+        pad = slack * float(np.max(hi - lo)) + 0.05
+        with np.errstate(invalid="ignore"):
+            return np.isfinite(p).all(1) & ((p >= lo - pad) & (p <= hi + pad)).all(1)
+
+    def _box_known(self) -> bool:
+        lo, hi = np.asarray(self.box[0], np.float64), np.asarray(self.box[1], np.float64)
+        return bool(np.isfinite(lo).all() and np.isfinite(hi).all() and (hi >= lo).all() and (hi > lo).any())
+
+    def positions(self, i: int, used: np.ndarray) -> np.ndarray:
+        """The positions of vertices `used` of buffer `i`, as one element draws them.
+
+        In the 2.61 builds one vertex buffer holds the vertices of elements whose shaders read them differently
+        at the same stride (a tree's trunk float3 + colour, its leaves half4 + texture coordinates), while the
+        buffer declares only the first one's channels: read that way the leaves land millions of kilometres out.
+        So an element whose vertices leave the resource's box is read in the layout that keeps them inside it."""
+        vb, _idx = self._raw(i)
+        rows = vb[used]
+        layouts = self._layouts(i)
+        if not layouts:
+            raise RendInstError(f"{self.name}: vertex buffer {i} has no position")
+
+        def read(c):
+            with np.errstate(over="ignore", invalid="ignore"):
+                return _channel(rows, c[1], c[0])[:, :3].astype(np.float32)
+
+        first = read(layouts[0])
+        if len(layouts) == 1 or not self._box_known():
+            return first
+        n_in = int(self._inside(first, 0.05).sum())
+        if n_in == len(first):
+            return first
+        best, best_in = first, n_in
+        for c in layouts[1:]:
+            p = read(c)
+            k = int(self._inside(p, 0.05).sum())
+            if k > best_in:
+                best, best_in = p, k
+                if k == len(p):
+                    break
+        return best
+
+    def buffers(self, i: int) -> tuple[np.ndarray, np.ndarray]:
+        """Vertex positions (n, 3) in the layout buffer `i` declares, and its index list."""
+        vb, idx = self._raw(i)
+        c = self._position_channel(i)
+        if c is None:
+            raise RendInstError(f"{self.name}: vertex buffer {i} has no position")
+        return _channel(vb, c[1], c[0])[:, :3], idx
 
     def lod_mesh(self, lod: int, skip=None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """One LOD's vertices (object space), triangles and each triangle's material index.
@@ -179,24 +248,27 @@ class Resource:
         for e in self.lods[lod].elems:
             if e.numf <= 0 or (skip is not None and skip(e.mat, e.trans)):
                 continue
-            pos, idx = self.buffers(e.vdata)
+            vb, idx = self._raw(e.vdata)
             tri = idx[e.si : e.si + 3 * e.numf].astype(np.int64) + e.base
-            if len(tri) < 3 * e.numf or tri.max() >= len(pos):
+            if len(tri) < 3 * e.numf or tri.max() >= len(vb):
                 raise RendInstError(f"{self.name}: element indexes past its vertices")
             used, local = np.unique(tri, return_inverse=True)
-            vs.append(pos[used])
+            vs.append(self.positions(e.vdata, used))
             fs.append(local.reshape(-1, 3) + base)
             ms.append(np.full(e.numf, e.mat, np.int32))
             base += len(used)
         if not vs:
             return np.zeros((0, 3), np.float32), np.zeros((0, 3), np.int64), np.zeros(0, np.int32)
         v, f, m = np.concatenate(vs).astype(np.float32), np.concatenate(fs), np.concatenate(ms)
-        bad = ~np.isfinite(v).all(1)
+        # A few of the game's own meshes carry a NaN in a vertex (a tree of the 2.61 builds, half floats), and a
+        # vertex no layout reads into the object's box (past it by more than its own size) is not the object's:
+        # the triangles at such a vertex are left out, as the game draws them as nothing.
+        bad = ~self._inside(v.astype(np.float64), 1.0) if self._box_known() else ~np.isfinite(v).all(1)
+        keep = (f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 0] != f[:, 2])  # and no degenerate triangle
         if bad.any():
-            # A few of the game's own meshes carry a NaN in a vertex (a tree of the 2.61 builds, half floats):
-            # the game draws those triangles as nothing, so they are left out here too.
-            keep = ~bad[f].any(1)
+            keep &= ~bad[f].any(1)
             v[bad] = 0.0
+        if not keep.all():
             f, m = f[keep], m[keep]
         return v, f, m
 

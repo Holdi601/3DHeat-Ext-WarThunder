@@ -70,6 +70,42 @@ def test_vertex_not_finite_drops_its_triangles():
     assert len(f) == len(m) == 12 - int((_CUBE_F == 6).any(1).sum())
 
 
+def test_leaves_in_another_layout_of_the_same_buffer():
+    # The 2.61 builds' trees: one stride-24 buffer declared float3 + colour + float1 (the trunk) whose leaves'
+    # element stores half4 positions. Read as declared, the leaves landed millions of kilometres out.
+    leaves_v = np.array([[-2.5, 1.5, -2.0], [2.5, 1.5, -2.0], [0.0, 3.5, 2.25], [0.5, 2.75, 0.0]])
+    leaves_f = np.array([[0, 1, 2], [0, 2, 3], [1, 3, 2]])
+    box = ((-2.5, 0.0, -2.0), (2.5, 3.5, 2.25))
+    blob = levelsynth.rendinst_resource([(80.0, [(_CUBE_V, _CUBE_F, 0), (leaves_v, leaves_f, 1)])], box=box, mixed=True)
+    res = read_resource(blob, "tree")
+    v, f, m = res.lod_mesh(0)
+    assert len(f) == 15 and (m == 1).sum() == 3
+    assert np.allclose(v[f[m == 0]].reshape(-1, 3).min(0), _CUBE_V.min(0))
+    assert np.allclose(np.sort(v[f[m == 1]].reshape(-1, 3), 0), np.sort(leaves_v[leaves_f].reshape(-1, 3), 0))
+    assert np.abs(v).max() <= 3.5
+
+
+def test_vertex_far_outside_its_box_and_degenerate_triangles_dropped():
+    v = _CUBE_V.copy()
+    v[6] = (98_000_000.0, 1.0, 0.5)  # misread: thousands of kilometres from a 2 m object
+    f = np.vstack([_CUBE_F, [[0, 1, 1]]])  # and a triangle with a corner twice
+    res = read_resource(levelsynth.rendinst_resource([(80.0, [(v, f, 0)])], box=((-1.0, 0.0, -1.0), (1.0, 2.0, 1.0))), "t")
+    vv, ff, m = res.lod_mesh(0)
+    assert len(ff) == len(m) == 12 - int((_CUBE_F == 6).any(1).sum())
+    assert np.abs(vv).max() <= 2.0
+
+
+def test_level_geometry_drops_misread_vertices():
+    geo = lv.Geometry()
+    verts = np.array([[0, 0, 0], [10, 0, 0], [0, 0, 10], [98_000_000.0, 0, 0], [np.nan, 0, 0], [10, 0, 10]], np.float32)
+    faces = np.array([[0, 1, 2], [0, 3, 2], [4, 1, 2], [1, 5, 2], [1, 1, 2]], np.uint32)
+    geo.add("structure:t trees", verts, faces)
+    assert len(geo.parts[0].faces) == 2 and geo.dropped == {"structure:t trees": 3}
+    assert np.isfinite(geo.verts[0]).all() and np.abs(geo.verts[0]).max() == 10.0
+    geo.add("structure:t nothing left", verts, np.array([[0, 3, 4]], np.uint32))
+    assert len(geo.parts) == 1 and geo.dropped["structure:t nothing left"] == 1
+
+
 def test_render_index_materials_and_look(tmp_path):
     res_dir = tmp_path / "res"
     res_dir.mkdir()

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.1
+
+- Trees of the 2.61 builds: a tree's trunk and its leaves share one vertex buffer at the same stride, but the
+  leaves store their positions in another layout (half floats) than the buffer declares. Read as declared, the
+  leaves of a map's trees landed up to millions of kilometres away, so the map's bounds spanned 100,000 km and
+  3DHeat could not frame it. Each element is now read in the layout that keeps it inside its object's box; the
+  "broken vertex" trees of 0.7.0 were the same leaves and now keep their triangles.
+- A level never carries a vertex that is not finite or lies farther out than any level reaches, nor a
+  triangle with a corner twice: such triangles are left out before the level is written (`trianglesDropped` in
+  the level's JSON says how many, by part).
+
 ## 0.8.0
 
 - Every row says which side of the map its team plays (`mapSide` 1 / 2, `mapSideFrom`): side 1 is the same side of a map in every battle, while `team` 1 starts on either - the same team assignment in Excel, Python or 3DHeat. The rule is the one every 3DHeat converter shares ([Map side](https://github.com/Holdi601/3DHeat/blob/main/docs/map-side.md)): the players' vehicles' first positions are the teams' spawns, the line between them is the one through the mission's spawn areas the battle used (where the install has the mission file), held pointing north, or east within 22.5 degrees of east-west, and the team whose spawn lies first along it (the south team, or the west) is side 1. Checked in `selfCheck.mapSide`.

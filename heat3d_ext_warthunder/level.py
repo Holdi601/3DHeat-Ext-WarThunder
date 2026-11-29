@@ -553,6 +553,11 @@ def _sample_window(hm: Heightmap, rect) -> tuple[tuple[int, int], tuple[int, int
     return (c0, c1), (r0, r1)
 
 
+#: No War Thunder level reaches this far from its origin (metres; the largest air maps and their surroundings
+#: span a few hundred kilometres): a vertex past it is a misread one.
+MAX_COORD = 2.0e6
+
+
 @dataclass
 class Geometry:
     verts: list[np.ndarray] = field(default_factory=list)
@@ -560,12 +565,31 @@ class Geometry:
     parts: list[Part] = field(default_factory=list)
     colours: list = field(default_factory=list)
     count: int = 0
+    dropped: dict = field(default_factory=dict)  # part name -> triangles left out (see `add`)
 
     def add(self, name: str, verts: np.ndarray, faces: np.ndarray, *, uv=None, texture=None, colour=None, extras=None,
             vcolours=None):
-        """A part; `vcolours` gives each vertex its own linear colour (else `colour` for all of them)."""
+        """A part; `vcolours` gives each vertex its own linear colour (else `colour` for all of them).
+
+        A triangle at a vertex that is not finite or lies farther out than any level reaches (`MAX_COORD`), and a
+        triangle with a corner twice, are left out (counted in `dropped`): one misread vertex must neither fail
+        the level nor stretch its bounds to thousands of kilometres."""
         if not len(faces):
             return
+        faces = np.asarray(faces)
+        if len(verts):
+            with np.errstate(invalid="ignore"):
+                bad = ~(np.isfinite(verts).all(1) & (np.abs(verts) <= MAX_COORD).all(1))
+        else:
+            bad = np.zeros(0, bool)
+        keep = (faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) & (faces[:, 0] != faces[:, 2])
+        if bad.any():
+            keep &= ~bad[faces].any(1)
+        if not keep.all():
+            self.dropped[name] = self.dropped.get(name, 0) + int((~keep).sum())
+            faces = faces[keep]
+            if not len(faces):
+                return
         used, local = np.unique(faces, return_inverse=True)
         v = verts[used]
         self.verts.append(v)
@@ -851,6 +875,8 @@ def build(game: Game, level_path: Path, out_dir: Path, *, max_grid: int = DEFAUL
     timings["write"] = round(time.time() - t1, 1)
     record["triangles"] = {p.name: int(len(p.faces)) for p in geo.parts}
     record["trianglesTotal"] = int(sum(record["triangles"].values()))
+    if geo.dropped:
+        record["trianglesDropped"] = dict(geo.dropped)
     record["glbBytes"] = glb_path.stat().st_size
     record["secondsBy"] = timings
     record["seconds"] = round(time.time() - t0, 1)

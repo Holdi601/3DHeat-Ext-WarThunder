@@ -368,13 +368,38 @@ def pack_index_sequence(indices) -> bytes:
     return bytes(out) + b"\0\0\0\0"
 
 
+def _mixed_vertices(elems) -> bytes:
+    """Stride-24 vertices as the 2.61 builds' trees store them: the first element as declared (float3 position,
+    E3DCOLOR, float1), every later one in the leaves' layout at the same stride (half4 position with w 1, short2,
+    half4, E3DCOLOR)."""
+    out = b""
+    for k, (v, _f, _m) in enumerate(elems):
+        v = np.asarray(v, np.float64)
+        rec = np.zeros((len(v), 24), np.uint8)
+        if k == 0:
+            rec[:, :12] = v.astype("<f4").view(np.uint8).reshape(len(v), 12)
+            rec[:, 12:16] = 0x80
+        else:
+            h = np.concatenate([v, np.ones((len(v), 1))], 1).astype("<f2")
+            rec[:, :8] = h.view(np.uint8).reshape(len(v), 8)
+            rec[:, 8:12] = 0x02
+            rec[:, 12:20] = np.full((len(v), 4), 0.5, "<f2").view(np.uint8).reshape(len(v), 8)
+            rec[:, 20:24] = 0x80
+        out += rec.tobytes()
+    return out
+
+
 def rendinst_resource(lods: list[tuple[float, list[tuple[np.ndarray, np.ndarray, int]]]], packed: bool = True,
-                      box=((-1.0, 0.0, -1.0), (1.0, 2.0, 1.0))) -> bytes:
+                      box=((-1.0, 0.0, -1.0), (1.0, 2.0, 1.0)), mixed: bool = False) -> bytes:
     """A render-instance resource with materials kept in riDesc (-1, -1): per LOD (range, [(vertices, triangles,
-    material)]), each LOD one vertex buffer of float3 positions (stride 12), indices 16 bit, packed or plain."""
+    material)]), each LOD one vertex buffer of float3 positions (stride 12), indices 16 bit, packed or plain.
+    `mixed`: stride 24, declared float3 + colour + float1, its elements after the first in the leaves' layout
+    (`_mixed_vertices`)."""
     vds = []
     for _rng, elems in lods:
         verts = np.concatenate([e[0] for e in elems]).astype("<f4")
+        if mixed:
+            verts = np.frombuffer(_mixed_vertices(elems), np.uint8)
         tris, at = [], 0
         for v, f, _m in elems:
             tris.append(np.asarray(f) + at)
@@ -383,15 +408,21 @@ def rendinst_resource(lods: list[tuple[float, list[tuple[np.ndarray, np.ndarray,
         ib = pack_index_sequence(idx) if packed else idx.astype("<u2").tobytes()
         vds.append((verts, idx, ib))
     n = len(vds)
-    hdr = bytearray(32 + 32 * n + 12 * n)
+    nd = 3 if mixed else 1  # channels per buffer
+    stride = 24 if mixed else 12
+    hdr = bytearray(32 + 32 * n + 12 * nd * n)
     struct.pack_into("<II", hdr, 0, 32 + 32 * n, 0)  # materials: none here
     struct.pack_into("<II", hdr, 16, 32, n)
     for i, (verts, idx, ib) in enumerate(vds):
         flags = 0x20 | (0x200 if packed else 0)
-        a = 12 | ((len(ib) & 0xFFFFFF) << 8)
+        a = stride | ((len(ib) & 0xFFFFFF) << 8)
         bb = (len(idx) * 2) | ((len(ib) >> 24) << 28)
-        struct.pack_into("<IIIIII", hdr, 32 + 32 * i, len(verts), a, bb, flags, 32 + 32 * n + 12 * i, 1)
-        struct.pack_into("<iihH", hdr, 32 + 32 * n + 12 * i, 2 << 16, 0, 0, 0)
+        count = len(verts) // stride if mixed else len(verts)
+        dp = 32 + 32 * n + 12 * nd * i
+        struct.pack_into("<IIIIII", hdr, 32 + 32 * i, count, a, bb, flags, dp, nd)
+        # (type << 16, usage, usage index): float3 position, then (mixed) E3DCOLOR colour and a float1 texcoord.
+        for k, (t, u) in enumerate([(2, 0), (4, 1), (0, 3)][:nd]):
+            struct.pack_into("<iihH", hdr, dp + 12 * k, t << 16, u, 0, 0)
     body = bytes(hdr) + b"".join(v.tobytes() + ib for v, _i, ib in vds)
     dump = bytearray(80 + 16 * n)
     struct.pack_into("<II", dump, 0, 80, n)
