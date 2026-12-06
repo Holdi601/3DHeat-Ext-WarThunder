@@ -56,6 +56,7 @@ _TYPE_BYTES = {_FLOAT1: 4, _FLOAT2: 8, _FLOAT3: 12, _FLOAT4: 16, _E3DCOLOR: 4, _
                _SHORT2N: 4, _SHORT4N: 8, _USHORT2N: 4, _USHORT4N: 8, _UDEC3: 4, _DEC3N: 4, _HALF2: 4, _HALF4: 8,
                17: 4, 18: 8, 19: 12, 20: 16, 21: 4, 22: 8, 23: 12, 24: 16}
 _USAGE_POS = 0
+_USAGE_TC = 3
 
 
 class RendInstError(ValueError):
@@ -199,6 +200,21 @@ class Resource:
         lo, hi = np.asarray(self.box[0], np.float64), np.asarray(self.box[1], np.float64)
         return bool(np.isfinite(lo).all() and np.isfinite(hi).all() and (hi >= lo).all() and (hi > lo).any())
 
+    def texcoords(self, i: int, used: np.ndarray, index: int = 0) -> np.ndarray | None:
+        """Texture coordinates `index` (usage 3) of vertices `used` of buffer `i` as it declares them, or None.
+        16-bit integers are 1/4096 units (0..4096 spans the image); v = 0 is the image's top, as in glTF."""
+        at = 0
+        for t, usage, ui in self.vdata[i].decl:
+            if usage == _USAGE_TC and ui == index:
+                if t not in _TYPE_BYTES:
+                    return None
+                vb, _idx = self._raw(i)
+                with np.errstate(over="ignore", invalid="ignore"):
+                    c = _channel(vb[used], at, t)[:, :2].astype(np.float32)
+                return c / 4096.0 if t in (_SHORT2, _SHORT4) else c
+            at += _TYPE_BYTES.get(t, 0)
+        return None
+
     def positions(self, i: int, used: np.ndarray) -> np.ndarray:
         """The positions of vertices `used` of buffer `i`, as one element draws them.
 
@@ -217,6 +233,7 @@ class Resource:
                 return _channel(rows, c[1], c[0])[:, :3].astype(np.float32)
 
         first = read(layouts[0])
+        self._declared_layout = True
         if len(layouts) == 1 or not self._box_known():
             return first
         n_in = int(self._inside(first, 0.05).sum())
@@ -228,6 +245,7 @@ class Resource:
             k = int(self._inside(p, 0.05).sum())
             if k > best_in:
                 best, best_in = p, k
+                self._declared_layout = False
                 if k == len(p):
                     break
         return best
@@ -240,11 +258,13 @@ class Resource:
             raise RendInstError(f"{self.name}: vertex buffer {i} has no position")
         return _channel(vb, c[1], c[0])[:, :3], idx
 
-    def lod_mesh(self, lod: int, skip=None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def lod_mesh(self, lod: int, skip=None, uv=None):
         """One LOD's vertices (object space), triangles and each triangle's material index.
 
-        `skip(mat, trans)` says which elements to leave out (decals, impostors)."""
-        vs, fs, ms, base = [], [], [], 0
+        `skip(mat, trans)` says which elements to leave out (decals, impostors). With `uv(mat)` -> (texture
+        coordinate index, (scale u, scale v)) or None, a fourth array: each vertex's texture coordinates (NaN where
+        the element has none, or its vertices were read in another layout than the buffer declares)."""
+        vs, fs, ms, uvs, base = [], [], [], [], 0
         for e in self.lods[lod].elems:
             if e.numf <= 0 or (skip is not None and skip(e.mat, e.trans)):
                 continue
@@ -253,12 +273,22 @@ class Resource:
             if len(tri) < 3 * e.numf or tri.max() >= len(vb):
                 raise RendInstError(f"{self.name}: element indexes past its vertices")
             used, local = np.unique(tri, return_inverse=True)
+            self._declared_layout = True
             vs.append(self.positions(e.vdata, used))
+            if uv is not None:
+                plan = uv(e.mat)
+                t = self.texcoords(e.vdata, used, plan[0]) if plan is not None and self._declared_layout else None
+                if t is None and plan is not None and plan[0] and self._declared_layout:
+                    t = self.texcoords(e.vdata, used, 0)
+                if t is not None:
+                    t = t * np.float32(plan[1])
+                uvs.append(t if t is not None else np.full((len(used), 2), np.nan, np.float32))
             fs.append(local.reshape(-1, 3) + base)
             ms.append(np.full(e.numf, e.mat, np.int32))
             base += len(used)
         if not vs:
-            return np.zeros((0, 3), np.float32), np.zeros((0, 3), np.int64), np.zeros(0, np.int32)
+            empty = (np.zeros((0, 3), np.float32), np.zeros((0, 3), np.int64), np.zeros(0, np.int32))
+            return empty + ((np.zeros((0, 2), np.float32),) if uv is not None else ())
         v, f, m = np.concatenate(vs).astype(np.float32), np.concatenate(fs), np.concatenate(ms)
         # A few of the game's own meshes carry a NaN in a vertex (a tree of the 2.61 builds, half floats), and a
         # vertex no layout reads into the object's box (past it by more than its own size) is not the object's:
@@ -270,6 +300,8 @@ class Resource:
             v[bad] = 0.0
         if not keep.all():
             f, m = f[keep], m[keep]
+        if uv is not None:
+            return v, f, m, np.concatenate(uvs).astype(np.float32)
         return v, f, m
 
     def faces(self, lod: int) -> int:
@@ -372,6 +404,7 @@ class Material:
     textures: list[str]  # by slot (t0, t1, ...), "" where unset
     two_sided: bool = False
     alpha_test: bool = False
+    params: dict = field(default_factory=dict)  # `par`: name -> value (text)
 
     def colour_textures(self) -> list[str]:
         """The textures whose mix gives the surface its colour: a perlin-layered shader blends up to three
@@ -444,7 +477,9 @@ class Descriptions:
             while slots and not slots[-1]:
                 slots.pop()
             par = str(mb.get("par", "") or "")
-            out.append(Material(str(mb.get("cls", "")), slots, bool(mb.get("two_sided", False)), "atest" in par))
+            params = dict(line.split("=", 1) for line in par.replace("\r", "\n").split("\n") if "=" in line)
+            out.append(Material(str(mb.get("cls", "")), slots, bool(mb.get("two_sided", False)), "atest" in par,
+                                {k.strip(): v.strip() for k, v in params.items()}))
         return out
 
 
@@ -456,6 +491,11 @@ _LEAVES = re.compile(r"colored|leaves|leaf|bush|grass|veget", re.I)
 _LUMA = np.float32([0.2126, 0.7152, 0.0722])
 _LEAF_LUMA = 0.06
 _FOLIAGE = (0.05, 0.09, 0.03)
+
+
+def _srgb8(c) -> np.ndarray:
+    c = np.clip(np.asarray(c, np.float32), 0.0, 1.0)
+    return np.where(c <= 0.0031308, c * 12.92, 1.055 * np.power(c, 1 / 2.4) - 0.055).astype(np.float32) * 255.0
 
 
 def texture_colour(textures, name: str | None, alpha: str | None = None) -> np.ndarray | None:
@@ -482,9 +522,62 @@ def texture_colour(textures, name: str | None, alpha: str | None = None) -> np.n
     return (lin * w[:, None]).sum(0) / w.sum()
 
 
+#: Shaders whose surface no single colour map shows (glass, room interiors behind windows, ice, refraction).
+_UNTEXTURED = re.compile(r"glass|interior_mapping|refraction|parallax_ice|clipmap", re.I)
+#: Shaders that cut their surface out by the colour map's alpha (or a paired mask): leaves, grass, flags.
+_CUTOUT = re.compile(r"tree_colored|facing_leaves|leaves|grass|flag", re.I)
+#: Longest side of an object's image in a level (the viewer packs a level's images into one atlas).
+OBJECT_TEXTURE_SIDE = 512
+
+
+@dataclass(frozen=True)
+class TexturePlan:
+    """How a material's colour map is laid on: the texture, which texture coordinates (and their tiling), and
+    its cut-out (None: opaque; "": the texture's own alpha; else a paired mask texture)."""
+
+    texture: str
+    uv: int
+    scale: tuple
+    alpha: str | None
+    cutoff: float
+
+
+def _f(v, default: float) -> float:
+    try:
+        return float(str(v).split(",")[0])
+    except (TypeError, ValueError):
+        return default
+
+
+def texture_plan(mat: Material) -> TexturePlan | None:
+    """The colour map a material shows, or None where no one image stands for it (decals, glass, impostors).
+
+    Layered shaders (`rendinst_layered*`) blend tiling detail textures over an overlay: their first detail
+    (t3) is laid on through the third texture coordinates times `detail1_tile`. Every other shader shows its
+    diffuse through the first texture coordinates."""
+    cls = mat.cls
+    if _SKIP_CLASS.search(cls) or _UNTEXTURED.search(cls):
+        return None
+    tex, par = mat.textures, mat.params
+    if "layered" in cls and "perlin" not in cls and len(tex) > 3 and tex[3] and not _NOT_COLOUR.search(tex[3]):
+        su = _f(par.get("detail1_tile_u"), 1.0)
+        return TexturePlan(tex[3], 2, (su, _f(par.get("detail1_tile_v"), su)), None, 0.5)
+    d = mat.diffuse()
+    if not d or _NOT_COLOUR.search(d):
+        return None
+    alpha = None
+    if mat.alpha_test or _CUTOUT.search(cls):
+        pair = mat.alpha_of(d)
+        if pair is None and len(tex) > 1 and tex[1] and tex[1].endswith(("_a", "_tex_a")):
+            pair = tex[1]
+        alpha = pair or ""
+    return TexturePlan(d, 0, (1.0, 1.0), alpha, min(0.9, max(0.1, _f(par.get("atest"), 127.0) / 255.0)))
+
+
 @dataclass
 class Look:
-    """An object at one LOD, ready to place: vertices, triangles, per-vertex linear colour."""
+    """An object at one LOD, ready to place: vertices, triangles, per-vertex linear colour; with `textured`,
+    also each vertex's texture coordinates (NaN where none) and each triangle's material."""
 
     verts: np.ndarray
     faces: np.ndarray
@@ -493,6 +586,9 @@ class Look:
     lods: int
     faces_per_lod: list[int]
     impostor: bool
+    uvs: np.ndarray | None = None
+    mats: np.ndarray | None = None
+    plans: list | None = None  # per material: TexturePlan or None
 
 
 class RenderIndex:
@@ -505,6 +601,7 @@ class RenderIndex:
         self.desc = Descriptions(dirs)
         self._res: dict[str, Resource | Exception | None] = {}
         self._colours: dict[str, np.ndarray] = {}
+        self._images: dict = {}
         self._sizes: dict[Path, list[int]] = {}
 
     def _span(self, path: Path, ofs: int) -> int:
@@ -553,7 +650,38 @@ class RenderIndex:
             self._colours[key] = np.asarray(c, np.float32)
         return self._colours[key]
 
-    def look(self, name: str, lod: int) -> Look | None:
+    def object_image(self, plan: TexturePlan, mat: Material) -> np.ndarray | None:
+        """A material's image for a level: RGB, or RGBA when it cuts out (alpha 0/255 at the cut-off); leaves the
+        game tints at run time brought to the material's colour. None when the texture cannot be read."""
+        key = (plan, mat.cls)
+        if key in self._images:
+            return self._images[key]
+        img = self.textures.image(plan.texture, OBJECT_TEXTURE_SIDE) if self.textures is not None else None
+        if img is not None:
+            img = np.array(img[:, :, :4], np.uint8)
+            if plan.alpha is None:
+                img = np.ascontiguousarray(img[:, :, :3])
+            else:
+                if plan.alpha:
+                    m = self.textures.image(plan.alpha, OBJECT_TEXTURE_SIDE)
+                    if m is not None:
+                        from PIL import Image
+
+                        ch = m[:, :, 3] if int(m[:, :, 3].min()) < 250 else m[:, :, 0]
+                        img[:, :, 3] = np.asarray(Image.fromarray(np.ascontiguousarray(ch)).resize(
+                            (img.shape[1], img.shape[0]), Image.BILINEAR))
+                if int(img[:, :, 3].min()) >= 250:
+                    img = np.ascontiguousarray(img[:, :, :3])  # nothing to cut: opaque
+            if _LEAVES.search(mat.cls):
+                rgb = img[:, :, :3].astype(np.float32)
+                keep = img[:, :, 3] >= 128 if img.shape[2] == 4 else np.ones(img.shape[:2], bool)
+                have = rgb[keep].mean(0) if keep.any() else rgb.reshape(-1, 3).mean(0)
+                want = _srgb8(self.material_colour(mat))
+                img[:, :, :3] = np.clip(rgb * (want / np.maximum(have, 1.0)), 0, 255).astype(np.uint8)
+        self._images[key] = img
+        return img
+
+    def look(self, name: str, lod: int, textured: bool = False) -> Look | None:
         """The object at a LOD (clamped to the LODs it has), without decals and impostor billboards."""
         res = self.resource(name)
         if res is None or not res.lods:
@@ -566,14 +694,21 @@ class RenderIndex:
                 return bool(_SKIP_CLASS.search(mats[m].cls))
             return False
 
-        v, f, m = res.lod_mesh(lod, skip)
+        plans = [texture_plan(x) for x in mats] if textured else None
+        if textured:
+            v, f, m, uv = res.lod_mesh(lod, skip, lambda k: (plans[k].uv, plans[k].scale)
+                                       if k < len(plans) and plans[k] is not None else None)
+        else:
+            v, f, m = res.lod_mesh(lod, skip)
+            uv = None
         if not len(f):
             return None
         cols = np.empty((len(v), 3), np.float32)
         table = np.array([self.material_colour(x) for x in mats] or [DEFAULT_COLOUR], np.float32)
         fc = table[np.clip(m, 0, len(table) - 1)]
         cols[f.ravel()] = np.repeat(fc, 3, axis=0)
-        return Look(v, f, cols, lod, len(res.lods), [res.faces(i) for i in range(len(res.lods))], res.impostor)
+        return Look(v, f, cols, lod, len(res.lods), [res.faces(i) for i in range(len(res.lods))], res.impostor,
+                    uv, m if textured else None, plans)
 
     def average_colour(self, name: str) -> np.ndarray | None:
         """The object's colour as one value: its coarsest mesh LOD's colours, weighted by triangle area."""

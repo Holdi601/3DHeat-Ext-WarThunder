@@ -310,12 +310,16 @@ def _choose(types: list[_Type], budget: int) -> tuple[list[str], float]:
 
 
 def _add_objects(geo, game: "Game", level, name: str, record: dict, log, budget: int = DEFAULT_MAX_OBJECT_TRIANGLES,
-                 detail: dict | None = None, generate: bool = True, rect=None, kinds=None) -> None:
+                 detail: dict | None = None, generate: bool = True, rect=None, kinds=None,
+                 textures: bool = True) -> None:
     """The level's objects as structure parts: the fixed ones (RIGz) and, with `generate`, those its land classes
     generate (forests, bushes, town blocks), each drawn by its render mesh at the finest LOD the budget allows and
     coloured by its materials' textures. Objects without a render mesh fall back to their collision shape, trees
     without one to a crown glyph. Over the budget, the types costing most step down a LOD at a time (then to their
     crown), and if that is not enough the smallest types are left out; the JSON lists it.
+
+    With `textures`, a mesh object's materials that one colour map stands for are drawn with it (one part per
+    image, its texture coordinates, leaves and fences cut out by alpha); the rest keep their colours.
     """
     from .rigen import read_rigen
 
@@ -389,6 +393,8 @@ def _add_objects(geo, game: "Game", level, name: str, record: dict, log, budget:
     dropped = set(dropped)
     groups = {"buildings": ([], [], []), "trees": ([], [], [])}
     counts = {"buildings": 0, "trees": 0}
+    textured: dict = {}  # (key, image id) -> [verts, faces, uvs, image, plan, count]
+    tex_tris = 0
     drawn_as: dict[str, int] = {}
     tris = 0
     for t in types:
@@ -405,12 +411,18 @@ def _add_objects(geo, game: "Game", level, name: str, record: dict, log, budget:
             sv, sf = t.shape.verts, t.shape.faces
             sc, label = np.tile(np.float32([0.36, 0.32, 0.27]), (len(sv), 1)), "collision"
         else:
-            look = ri.look(t.name, opt)
+            look = ri.look(t.name, opt, textured=textures)
             if look is None:
                 continue
             sv, sf, sc, label = look.verts, look.faces, look.colours, f"lod{opt}"
+            if textures and look.plans is not None and look.uvs is not None:
+                sf = _textured_faces(ri, look, t, "trees" if t.tree else "buildings", textured)
+                tex_tris += (len(look.faces) - len(sf)) * len(t.matrices)
         drawn_as[label] = drawn_as.get(label, 0) + len(t.matrices)
         m = t.matrices
+        if not len(sf):
+            counts["trees" if t.tree else "buildings"] += len(m)
+            continue
         key = "trees" if t.tree else "buildings"
         vl, fl, cl = groups[key]
         start = sum(len(x) for x in vl)
@@ -431,6 +443,22 @@ def _add_objects(geo, game: "Game", level, name: str, record: dict, log, budget:
             # way it shows texture texels); the colours were averaged in linear light.
             geo.add(f"structure:{name} {key}", np.concatenate(vl), np.concatenate(fl).astype(np.uint32),
                     vcolours=_srgb(np.concatenate(cl)))
+    tris += tex_tris
+    image_bytes = 0
+    seen: set = set()
+    for (key, _iid), (vl, fl, ul, img, plan, _n) in sorted(textured.items(), key=lambda kv: (kv[0][0], kv[1][4].texture)):
+        verts = np.concatenate(vl)
+        uvs = np.concatenate(ul)
+        part = f"structure:{name} {key} {plan.texture}" + (" cut" if img.shape[2] == 4 else "")
+        k = 2
+        while part in seen:
+            part = f"structure:{name} {key} {plan.texture} {k}"
+            k += 1
+        seen.add(part)
+        geo.add(part, verts, np.concatenate(fl).astype(np.uint32), uv=uvs,
+                texture=img, alpha_cutoff=plan.cutoff if img.shape[2] == 4 else None,
+                repeat=bool((uvs < -0.001).any() or (uvs > 1.001).any()))
+        image_bytes += img.size
     gen_record = None
     if gen_stats is not None:
         gen_record = {k: gen_stats[k] for k in ("instances", "kinds", "tried", "seconds", "missingLandClasses", "error")
@@ -444,6 +472,8 @@ def _add_objects(geo, game: "Game", level, name: str, record: dict, log, budget:
         "fixed": int(sum(sum(len(x) for x in p.matrices) for p in rg.placed.values())),
         "generated": gen_record,
         "drawnAs": drawn_as,
+        "textured": {"parts": len(textured), "triangles": int(tex_tris),
+                     "images": len({k[1] for k in textured}), "imagePixelsBytes": int(image_bytes)},
         "withoutShape": {"types": len(missing), "instances": int(sum(missing.values())), "names": sorted(missing)[:200]},
         "leftOut": sorted(dropped),
         "seconds": {"generate": round(t_gen, 1), "total": round(time.time() - t0, 1)},
@@ -455,6 +485,46 @@ def _add_objects(geo, game: "Game", level, name: str, record: dict, log, budget:
     log(f"  objects: {counts['buildings']} buildings, {counts['trees']} trees and plants, {tris:,} triangles "
         f"({sum(generated.values())} generated; drawn as {drawn_as}; {len(missing)} types without a shape"
         + (f", {len(dropped)} types left out to stay within {budget:,} triangles" if dropped else "") + ")")
+
+
+def _place(m: np.ndarray, sv: np.ndarray, sf: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """An object's vertices placed by every instance matrix (glb space: z mirrored) and its triangles, the winding
+    turned back for the mirroring (twice for an instance that is itself mirrored)."""
+    w = np.einsum("nij,vj->nvi", m[:, :, :3], sv.astype(np.float32)) + m[:, None, :, 3]
+    w[:, :, 2] *= -1
+    flip = np.linalg.det(m[:, :, :3].astype(np.float64)) < 0
+    offs = (np.arange(len(m)) * len(sv))[:, None, None]
+    f = np.where(flip[:, None, None], sf[None, :, :], sf[None, :, [0, 2, 1]]) + offs
+    return w.reshape(-1, 3).astype(np.float32), f.reshape(-1, 3)
+
+
+def _textured_faces(ri, look, t, key: str, textured: dict) -> np.ndarray:
+    """Puts the triangles of `look` whose material one colour map stands for (and whose corners all have texture
+    coordinates) into `textured`, one bucket per image, placed by every instance; returns the other triangles."""
+    keep = np.ones(len(look.faces), bool)
+    mats = ri.desc.materials(t.name)
+    for k in np.unique(look.mats):
+        k = int(k)
+        plan = look.plans[k] if k < len(look.plans) else None
+        if plan is None or k >= len(mats):
+            continue
+        img = ri.object_image(plan, mats[k])
+        if img is None:
+            continue
+        sel = look.mats == k
+        sub = look.faces[sel]
+        if not np.isfinite(look.uvs[sub]).all():
+            continue
+        used, local = np.unique(sub, return_inverse=True)
+        verts, faces = _place(t.matrices, look.verts[used], local.reshape(-1, 3))
+        b = textured.setdefault((key, id(img)), [[], [], [], img, plan, 0])
+        start = b[5]
+        b[0].append(verts)
+        b[1].append(faces + start)
+        b[2].append(np.tile(look.uvs[used], (len(t.matrices), 1)))
+        b[5] += len(verts)
+        keep &= ~sel
+    return look.faces[keep]
 
 
 def _add_sloping_water(geo, level, name: str, record: dict, cells: int = 512) -> None:
@@ -568,7 +638,7 @@ class Geometry:
     dropped: dict = field(default_factory=dict)  # part name -> triangles left out (see `add`)
 
     def add(self, name: str, verts: np.ndarray, faces: np.ndarray, *, uv=None, texture=None, colour=None, extras=None,
-            vcolours=None):
+            vcolours=None, alpha_cutoff=None, repeat=False):
         """A part; `vcolours` gives each vertex its own linear colour (else `colour` for all of them).
 
         A triangle at a vertex that is not finite or lies farther out than any level reaches (`MAX_COORD`), and a
@@ -600,7 +670,7 @@ class Geometry:
             self.colours.append(None if colour is None else np.tile(np.float32(colour), (len(v), 1)))
         self.parts.append(
             Part(name=name, faces=local.reshape(-1, 3).astype(np.uint32) + self.count,
-                 texture=texture, colour=colour, extras=extras)
+                 texture=texture, colour=colour, extras=extras, alpha_cutoff=alpha_cutoff, repeat=repeat)
         )
         self.count += len(v)
 
@@ -844,7 +914,7 @@ def build(game: Game, level_path: Path, out_dir: Path, *, max_grid: int = DEFAUL
     if objects and geo.parts:
         t1 = time.time()
         _add_objects(geo, game, level, name, record, log, budget, preset, generate and tank_rect is not None,
-                     rect=tank_rect)
+                     rect=tank_rect, textures=textures)
         timings["objects"] = round(time.time() - t1, 1)
     if not geo.parts:
         raise ValueError(f"{name}: no heightmap and no land mesh")

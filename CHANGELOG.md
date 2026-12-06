@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.0
+
+- Objects in levels are textured: every placed object's surfaces that one colour map stands for are drawn with
+  it (`structure:<level> buildings <texture>` / `trees <texture>`, one part per image, at most 512 pixels a side),
+  through the object's own texture coordinates; tiling ones get a repeating sampler. Leaves, fences and nets are
+  cut out by alpha (MASK). Glass, decals, room interiors and crowns keep their colours. `--no-texture` leaves
+  both the ground and the objects without images. The level's JSON says how many parts, triangles and images
+  (`parts.objects.textured`).
+- Textures whose lower mip levels the game makes when it loads them (most object and vehicle textures: the pack
+  holds the top level alone) are read at any size: a smaller one is the top level scaled down. Before, asking
+  for a small level of such a texture failed, so those materials' colours fell back to the shader's default.
+
 ## 0.8.1
 
 - Trees of the 2.61 builds: a tree's trunk and its leaves share one vertex buffer at the same stride, but the

@@ -78,6 +78,8 @@ class Part:
     alpha_cutoff: float | None = None
     #: Written as the node's glTF `extras`.
     extras: dict | None = None
+    #: The texture tiles (its UVs run past 0..1): float UVs and a repeating sampler for this part alone.
+    repeat: bool = False
 
 
 def compute_normals(positions: np.ndarray, faces: np.ndarray) -> np.ndarray:
@@ -203,7 +205,7 @@ def write_glb(
             checked.append(
                 Part(
                     name=part.name, faces=block, colour=part.colour, texture=part.texture,
-                    alpha_cutoff=part.alpha_cutoff, extras=part.extras,
+                    alpha_cutoff=part.alpha_cutoff, extras=part.extras, repeat=part.repeat,
                 )
             )
     if not checked:
@@ -265,7 +267,8 @@ def write_glb(
     materials: list[dict] = []
     meshes: list[dict] = []
     nodes: list[dict] = []
-    image_of: dict[int, int] = {}
+    image_of: dict[tuple, int] = {}
+    image_index: dict[int, int] = {}
     for index, part in enumerate(checked):
         used, local = np.unique(part.faces, return_inverse=True)
         local = local.reshape(-1, 3).astype(np.uint32)
@@ -291,22 +294,24 @@ def write_glb(
             ),
         }
         if part.texture is not None:
-            key = id(part.texture)
-            if key not in image_of:
+            if id(part.texture) not in image_index:
                 masked = part.alpha_cutoff is not None and part.texture.shape[2] == 4
                 images.append(
                     {"bufferView": add_view(_png(part.texture), None), "mimeType": "image/png"}
                     if masked
                     else {"bufferView": add_view(_jpeg(part.texture), None), "mimeType": "image/jpeg"}
                 )
-                textures.append({"source": len(images) - 1, "sampler": 0})
+                image_index[id(part.texture)] = len(images) - 1
+            key = (id(part.texture), part.repeat)
+            if key not in image_of:
+                textures.append({"source": image_index[id(part.texture)], "sampler": 1 if part.repeat else 0})
                 image_of[key] = len(textures) - 1
             attributes["TEXCOORD_0"] = (
                 add_accessor(
                     add_view(_uv_bytes(uvs[used]), _ARRAY_BUFFER),
                     len(used), "VEC2", _UNSIGNED_SHORT, normalized=True,
                 )
-                if quantize and not repeat
+                if quantize and not repeat and not part.repeat
                 else add_accessor(
                     add_view(uvs[used].tobytes(), _ARRAY_BUFFER), len(used), "VEC2", _FLOAT
                 )
@@ -395,6 +400,10 @@ def write_glb(
                 "wrapT": _REPEAT if repeat else _CLAMP_TO_EDGE,
             }
         ]
+        if any(p.repeat for p in checked if p.texture is not None):
+            document["samplers"].append(
+                {"magFilter": _LINEAR, "minFilter": _LINEAR_MIPMAP_LINEAR, "wrapS": _REPEAT, "wrapT": _REPEAT}
+            )
 
     text = json.dumps(document, separators=(",", ":")).encode("utf-8")
     text += b" " * ((-len(text)) % 4)

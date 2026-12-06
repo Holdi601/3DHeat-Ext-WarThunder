@@ -61,7 +61,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="budget for objects (default: the --detail's): over it, costly types step down a LOD, then to a crown or their collision shape, then are left out")
     ex.add_argument("--no-generated", action="store_true", help="leave out the objects the land classes generate (forests, towns)")
     ex.add_argument("--no-terrain-colour", action="store_true", help="texture the ground with the tactical map, not the land classes")
-    ex.add_argument("--no-texture", action="store_true", help="do not texture the ground with the tactical map")
+    ex.add_argument("--no-texture", action="store_true", help="no images: the ground without the tactical map, objects in their colours only")
     ex.add_argument("--skip-existing", action="store_true", help="leave levels whose .glb exists")
     lo = sub.add_parser("layouts", help="each level's game-mode layouts (capture zones, battle areas, spawns...)")
     lo.add_argument("levels", nargs="*", help="level names (wildcards allowed)")

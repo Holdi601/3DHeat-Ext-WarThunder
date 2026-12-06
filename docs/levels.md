@@ -48,7 +48,7 @@ The levels you write stay on your machine: never publish them (see
 | `--no-objects` | leave out buildings, trees and other placed objects |
 | `--no-generated` | leave out the objects the land classes generate (forests, towns) |
 | `--no-terrain-colour` | texture the ground with the tactical map, not the land classes |
-| `--no-texture` | leave the ground untextured |
+| `--no-texture` | no images: the ground untextured, objects in their materials' colours only |
 | `--skip-existing` | leave levels whose `.glb` exists |
 
 ## What is written
@@ -74,10 +74,12 @@ The install is found through Steam or the launcher's default folders;
 | `water:<level> rivers` | on levels with a water heightmap (`WHM`), the sloping water surface over the cells it covers |
 | `structure:<level> buildings` | every placed object that is not a plant: houses, ruins, walls, fences, bridges, rails, rocks, props. The fixed ones (`RIGz`) and, over the tank map, those the land classes generate (town blocks, stones). Each is drawn by its render mesh (walls, roofs, window openings, beams), at the LOD the triangle budget allows, coloured per material by the average of its diffuse texture |
 | `structure:<level> trees` | trees and bushes, fixed and generated (forests, hedgerows): their render mesh where the budget allows, otherwise a trunk and a crown (a cone for conifers) in the tree's own leaf colour, over the tree's real size |
+| `structure:<level> buildings <texture>`, `structure:<level> trees <texture>` (0.9.0) | the same objects' surfaces that one colour map stands for, one part per image: drawn with the image through the mesh's texture coordinates (`TEXCOORD_0`; floats and a repeating sampler where they tile). Leaves, fences and nets cut out by alpha (`alphaMode` MASK, PNG; ` cut` at the end of the part's name), the rest JPEG; images at most 512 pixels a side. What stays in the coloured parts above: glass, decals, room interiors, crowns and collision shapes, and surfaces whose texture coordinates are not read |
 
 Objects without a render mesh fall back to their collision shape; trees
 without one to the crown. Vertex colours (`COLOR_0`) hold sRGB-encoded values,
-which is how the 3DHeat viewer reads them.
+which is how the 3DHeat viewer reads them; textured parts carry no vertex
+colour (glTF would multiply the two).
 
 **Coordinates** are the game's metres with z mirrored: glb (x, y, z) = game
 (x, y, -z). The game's world is left-handed (x east, y up, z north); glTF is
@@ -154,7 +156,7 @@ mission may swap the sides at random: team 1 is the mission's first side.
 | Placed objects (`RIGz`: the render-instance generator's fixed instances) | every instance, as a 3x4 matrix of 16-bit values or, on some levels, 32-bit ones (the cell's byte count decides); every byte of every cell accounted for on the levels checked |
 | Generated objects (`RIGz` land-class masks and the `LandClass` resources) | the game's generator, ported: the same spots tried in the same order with the same random numbers, the land-class and exclusion masks, the object picked at each spot, its rotation, scale and height offset; tiled (town blocks) and planted (forests, bushes, fields) entities. Generated over the tank map only. Approximated: the ground height and normal (from the heightmap; the game traces a ray), the exclusion boxes the game registers at run time, and trees' yaw (the game snaps it to the impostor's rotation palette). |
 | Render meshes (`RendInst` resources in `content/*/res/*.grp`, materials in `riDesc.bin`) | every LOD's vertices and triangles (float positions; 16 or 32-bit indices, plain or meshoptimizer-packed), each element's material. Decal and impostor-billboard elements are left out; the transparent ones (glass) are kept |
-| Object colours | per material, the average of its diffuse texture's small mip (alpha-weighted for leaves), from the install's texture packs: t0 for most shaders, the first detail diffuse where t0 is an overlay or a mask. One colour per material: no texture on the objects |
+| Object colours and textures | per material, the average of its diffuse texture's small mip (alpha-weighted for leaves), from the install's texture packs: t0 for most shaders, the first detail diffuse where t0 is an overlay or a mask. Since 0.9.0 also the image (`riDesc.bin`'s textures, the resource's texture coordinates, 16-bit ones in 1/4096): the diffuse through the first coordinates for most shaders; for layered shaders (`rendinst_layered*`) their first detail texture through the third coordinates times `detail1_tile` (the overlay, the second detail and its mask are not blended in); cut-outs by the texture's alpha or its paired `_a` mask; leaves the game tints at run time brought to their material's colour |
 | Collision shapes (`<object>_collision`) | collision resources of stream version 3, used where an object has no render mesh. Only what the game's rays hit (`TRACEABLE` nodes) is drawn, and boxes, spheres and capsules only when the resource has no mesh: the rest are coarse physics stand-ins that would show as cubes around the object |
 | Navigation mesh (`Lnav`), the rendered land mesh's decal, combined and patch meshes, grass, `spgz`, `stbl`, `d2co` | not read |
 

@@ -208,7 +208,10 @@ def decode_ddsx(header: bytes, blob: bytes, max_size: int = 0) -> np.ndarray:
             first = k
             break
     if first is None:
+        # Textures whose lower levels the game makes when it loads them (most unit textures) hold the top level only,
+        # with a few bytes after it.
         first = 0
+        chain = chain[:1]
         if len(raw) < chain[0][2]:
             raise TerrainError(f"texture of {len(raw)} bytes where its top level needs {chain[0][2]}")
     present = chain[first:]
@@ -221,9 +224,20 @@ def decode_ddsx(header: bytes, blob: bytes, max_size: int = 0) -> np.ndarray:
     for i in order:
         if first + i == want:
             mw, mh, sz = present[i]
-            return _decode_surface(fmt, mw, mh, raw[at : at + sz])
+            img = _decode_surface(fmt, mw, mh, raw[at : at + sz])
+            return _shrink(img, max_size) if max_size and max(mw, mh) > max_size else img
         at += present[i][2]
     raise TerrainError("mip level not found")
+
+
+def _shrink(img: np.ndarray, max_size: int) -> np.ndarray:
+    """An RGBA image scaled down (box filter, like a mip chain) so its longest side is `max_size`."""
+    from PIL import Image
+
+    h, w = img.shape[:2]
+    k = max(w, h) / max_size
+    size = (max(1, round(w / k)), max(1, round(h / k)))
+    return np.asarray(Image.fromarray(img, "RGBA").resize(size, Image.BOX))
 
 
 # --- the install's textures --------------------------------------------------------------------------------------

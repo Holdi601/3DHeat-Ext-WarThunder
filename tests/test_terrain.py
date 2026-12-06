@@ -113,6 +113,23 @@ def test_ddsx_without_its_top_levels():
     assert img.shape == (4, 4, 4) and img[0, 0, 0] == 77
 
 
+def test_ddsx_top_level_only():
+    """Most unit and object textures hold their top level alone (the game makes the rest) with a few bytes after
+    it: a smaller size is the top level scaled down."""
+    top = np.zeros((8, 8, 4), np.uint8)
+    top[..., 2] = 120
+    top[..., 3] = 255
+    blob = _ddsx(top)
+    head = bytearray(blob[:32])
+    struct.pack_into("<B", head, 16, 4)  # the header counts four levels
+    data = blob[32:] + b"\0" * 12
+    struct.pack_into("<I", head, 24, len(data))
+    img = terrain.decode_ddsx(bytes(head), data)
+    assert img.shape == (8, 8, 4) and img[0, 0, 2] == 120
+    img = terrain.decode_ddsx(bytes(head), data, max_size=2)
+    assert img.shape == (2, 2, 4) and img[1, 1, 2] == 120
+
+
 def test_land_classes_and_legacy_weights():
     w = np.zeros((4, 4, 4), np.uint8)
     w[:, :, 1] = 255  # all of the second land class (channel G); the first is derived

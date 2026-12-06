@@ -10,8 +10,9 @@ import pytest
 
 import levelsynth
 from heat3d_ext_warthunder import collision, level as lv
+from heat3d_ext_warthunder.glb import Part, write_glb
 from heat3d_ext_warthunder.rendinst import (
-    RENDINST_CLASS, Descriptions, RenderIndex, decode_index_sequence, read_resource,
+    RENDINST_CLASS, Descriptions, Material, RenderIndex, decode_index_sequence, read_resource, texture_plan,
 )
 
 _CUBE_V = np.array([[-1, 0, -1], [1, 0, -1], [1, 0, 1], [-1, 0, 1], [-1, 2, -1], [1, 2, -1], [1, 2, 1], [-1, 2, 1]], float)
@@ -196,3 +197,84 @@ def test_build_draws_render_meshes_with_their_colours(tmp_path):
     acc = doc["accessors"][prim["attributes"]["POSITION"]]
     # The hut at game (20, 0, 20), its walls 2 m high (no roof: that element is a decal); glb z mirrored.
     assert acc["min"] == pytest.approx([19, 0, -21], abs=0.05) and acc["max"] == pytest.approx([21, 2, -19], abs=0.05)
+
+
+def test_texture_plans():
+    simple = Material("rendinst_simple", ["wall_d", "", "wall_n"])
+    assert texture_plan(simple).texture == "wall_d" and texture_plan(simple).alpha is None
+    layered = Material("rendinst_layered", ["town_overlay", "gypsum_m", "town_n", "brick_d", "brick_n"],
+                       params={"detail1_tile_u": "0.6", "detail1_tile_v": "0.5"})
+    p = texture_plan(layered)
+    assert (p.texture, p.uv, p.scale, p.alpha) == ("brick_d", 2, (0.6, 0.5), None)
+    leaves = Material("rendinst_tree_colored", ["birch_d", "birch_a", "birch_n"], alpha_test=True,
+                      params={"atest": "64"})
+    p = texture_plan(leaves)
+    assert p.alpha == "birch_a" and p.cutoff == pytest.approx(64 / 255)
+    fence = Material("rendinst_simple", ["fence_d", "", "fence_n"], alpha_test=True)
+    assert texture_plan(fence).alpha == "" and texture_plan(fence).cutoff == pytest.approx(127 / 255)
+    assert texture_plan(Material("rendinst_pbr_glass", ["glass_d"])) is None
+    assert texture_plan(Material("rendinst_deferred_decal", ["dirt_d"])) is None
+
+
+def test_texture_coordinates_of_a_lod():
+    res = read_resource(levelsynth.rendinst_resource([(80.0, [(_CUBE_V, _CUBE_F, 0)])], uv=True,
+                                                     box=((-1.0, 0.0, -1.0), (1.0, 2.0, 1.0))))
+    v, f, m, uv = res.lod_mesh(0, uv=lambda k: (0, (2.0, 1.0)))
+    # x, z of -1..1 stored as 0..4096 (1/4096 units), then tiled twice along u.
+    assert uv[:, 0] == pytest.approx((v[:, 0] + 1.0) / 2.0 * 2.0, abs=1e-3)
+    assert uv[:, 1] == pytest.approx((v[:, 2] + 1.0) / 2.0, abs=1e-3)
+    _v, _f, _m, none = res.lod_mesh(0, uv=lambda k: None)
+    assert np.isnan(none).all()
+
+
+def test_build_draws_objects_with_their_textures(tmp_path):
+    units = np.full((32, 32), 1000, np.uint16)
+    m = np.c_[np.eye(3), [20.0, 0.0, 20.0]]
+    level = levelsynth.level(levelsynth.heightmap_block(units, 2.0, -10.0, 655.35, 0.0, 0.0),
+                             levelsynth.rigen_block(64.0, [("hut", 0, [m, np.c_[np.eye(3), [30.0, 0.0, 30.0]]])]))
+    root = tmp_path / "War Thunder"
+    (root / "levels").mkdir(parents=True)
+    (root / "levels" / "lvl.bin").write_bytes(level)
+    tree = ("", [("water_level", -50.0), ("tankMapCoord0", [0.0, 0.0]), ("tankMapCoord1", [62.0, 62.0])], [])
+    (root / "aces.vromfs.bin").write_bytes(levelsynth.vromfs({"levels/lvl.blk": levelsynth.blk(tree)}))
+    res = root / "content" / "base" / "res"
+    res.mkdir(parents=True)
+    hut = levelsynth.rendinst_resource([(80.0, [(_CUBE_V, _CUBE_F, 0)])], uv=True, box=((-1.0, 0.0, -1.0), (1.0, 2.0, 1.0)))
+    (res / "a.grp").write_bytes(levelsynth.grp_pack({"hut": (RENDINST_CLASS, hut)}))
+    (res / "riDesc.bin").write_bytes(_ri_desc())
+    rgb = np.zeros((8, 8, 3), np.uint8)
+    rgb[..., 0] = 180
+    (res / "huts.dxp.bin").write_bytes(levelsynth.texture_pack("hut_d", rgb))
+    rec = lv.build(lv.Game(root), root / "levels" / "lvl.bin", tmp_path / "out", detail="high", log=lambda s: None)
+    obj = rec["parts"]["objects"]
+    assert obj["textured"]["parts"] == 1 and obj["textured"]["triangles"] == 24 and obj["triangles"] == 24
+    assert rec["triangles"]["structure:lvl buildings hut_d"] == 24 and "structure:lvl buildings" not in rec["triangles"]
+    raw = (tmp_path / "out" / "lvl.glb").read_bytes()
+    (n,) = struct.unpack_from("<I", raw, 12)
+    doc = json.loads(raw[20 : 20 + n])
+    mesh = next(mm for mm in doc["meshes"] if mm["name"] == "structure:lvl buildings hut_d")
+    prim = mesh["primitives"][0]
+    assert "TEXCOORD_0" in prim["attributes"] and "COLOR_0" not in prim["attributes"]
+    mat = doc["materials"][prim["material"]]
+    assert "baseColorTexture" in mat["pbrMetallicRoughness"]
+    # Without images the same objects keep their colours.
+    rec = lv.build(lv.Game(root), root / "levels" / "lvl.bin", tmp_path / "out2", detail="high", textures=False,
+                   log=lambda s: None)
+    assert rec["triangles"]["structure:lvl buildings"] == 24
+
+
+def test_a_tiling_part_gets_float_uvs_and_a_repeating_sampler(tmp_path):
+    pos = np.array([[0, 0, 0], [1, 0, 0], [0, 0, 1], [5, 0, 0], [6, 0, 0], [5, 0, 1]], np.float32)
+    uvs = np.array([[0, 0], [3, 0], [0, 3], [0, 0], [1, 0], [0, 1]], np.float32)
+    img = np.full((4, 4, 3), 90, np.uint8)
+    out = write_glb(tmp_path / "t.glb", pos, uvs=uvs, parts=[
+        Part("structure:a", np.array([[0, 1, 2]]), texture=img, repeat=True),
+        Part("structure:b", np.array([[3, 4, 5]]), texture=img)])
+    raw = out.read_bytes()
+    (n,) = struct.unpack_from("<I", raw, 12)
+    doc = json.loads(raw[20 : 20 + n])
+    assert len(doc["images"]) == 1 and len(doc["samplers"]) == 2 and doc["samplers"][1]["wrapS"] == 10497
+    tex = {m["name"]: doc["textures"][m["pbrMetallicRoughness"]["baseColorTexture"]["index"]] for m in doc["materials"]}
+    assert tex["structure:a"]["sampler"] == 1 and tex["structure:b"]["sampler"] == 0
+    a = doc["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"]
+    assert doc["accessors"][a]["componentType"] == 5126
