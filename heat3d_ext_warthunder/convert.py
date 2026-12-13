@@ -4307,7 +4307,8 @@ def _scene(game: str | None, level: str) -> list[tuple[str, str, bool, list[floa
 def scene_units(r: Replay, all_lives: list[Life], game: str | None = None, near: float = 2.0,
                 keep_every: float = 10.0) -> dict[str, Any]:
     """
-    The level's own units (trams, rail wagons): a ground track without a unit entity of its own whose first sample
+    The level's own units (trams, rail wagons): a ground track without a unit entity of its own (or, in a client
+    replay, with a vehicle-less `unit_loader` entity) whose first sample
     lies within `near` m of a scene unit (see `_scene`) is that unit - its class as the vehicle, kind `train`, type
     `tram`, `locomotive` or `wagon`, no team; one placed dead is a wreck from its first sample. The replay's
     `unit_loader+rail_wagon` entities carry no uid that could be read, so the place decides. Such a unit stands
@@ -4318,7 +4319,9 @@ def scene_units(r: Replay, all_lives: list[Life], game: str | None = None, near:
     scene = _scene(game, level)
     matched = thinned = 0
     for life in all_lives:
-        if not scene or life.kind != "ground" or life.unit is not None or life.user_id or not life.samples:
+        # A client replay gives each wagon its own entity (`unit_loader`, no vehicle); a server replay none.
+        loader = life.unit is not None and life.unit.type == "unit_loader" and not life.unit.vehicle
+        if not scene or life.kind != "ground" or (life.unit is not None and not loader) or life.user_id or not life.samples:
             continue
         s0 = life.samples[0]
         best = min(scene, key=lambda u: math.hypot(u[3][9] - s0.x, u[3][11] - s0.z))

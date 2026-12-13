@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.1
+
+- Client replays name the rail wagons and trams a level places: such a replay gives each of them its own
+  `unit_loader` entity without a vehicle, and the level's scene units were matched only to tracks without any
+  entity (as server replays have them), so they stayed nameless `unit_loader` rows drawn as one kind of wagon. Now
+  they get their class (freight car, low freight car, tank wagon, hopper, tram), kind `train`, and keep only the
+  samples that move them. Replays converted before 0.9.1 name rail wagons only after converting again.
+
 ## 0.9.0
 
 - Objects in levels are textured: every placed object's surfaces that one colour map stands for are drawn with

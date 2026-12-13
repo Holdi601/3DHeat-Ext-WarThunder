@@ -119,6 +119,34 @@ def test_scene_units_are_named_and_stand_still(monkeypatch):
     assert [s.t for s in life.samples] == [0.0, 10.0, 20.0, 30.0, 40.0, 49.5]
 
 
+def test_client_replay_wagons_with_a_loader_entity_are_named(monkeypatch):
+    # A client replay gives each wagon its own `unit_loader` entity without a vehicle (a server replay gives none);
+    # before 0.9.1 such a life was skipped and stayed a nameless "unit_loader" (synthetic data, no replay).
+    tm = [1, 0, 0, 0, 1, 0, 0, 0, 1, 100.0, 9.8, 200.0]
+    monkeypatch.setattr(convert, "_scene", lambda game, level: [("ussr_railway_tank_wagon_test", "template:rail_wagon",
+                                                                   False, tm)])
+
+    def unit(vehicle, typ):
+        return convert.Unit(None, 8, "ground", vehicle, "other", typ, "", None, "")
+
+    def life_with(u):
+        samples = [convert.Sample(t * 0.5, 100.2, 9.8, 200.1, angles=(30.0, 0.0, 0.0)) for t in range(100)]
+        lf = convert.Life(8, "ground", 1, samples, unit=u, figure="other", type=u.type, team=u.team)
+        lf.vehicle = u.vehicle
+        return lf
+
+    wagon = life_with(unit("", "unit_loader"))
+    # A real vehicle standing on the same spot keeps its own name: only the vehicle-less loader is the wagon.
+    tank = life_with(unit("germ_test_tank", "tank"))
+    r = convert.Replay([], {"level": "levels/test_level.bin"}, {}, {}, {}, [], [], [], 0, "")
+    got = convert.scene_units(r, [wagon, tank], None)
+    assert got["matched"] == 1
+    assert (wagon.vehicle, wagon.figure, wagon.type, wagon.team) == ("ussr_railway_tank_wagon_test", "train", "wagon", "")
+    assert wagon.died is None
+    assert [s.t for s in wagon.samples] == [0.0, 10.0, 20.0, 30.0, 40.0, 49.5]
+    assert (tank.vehicle, tank.type, len(tank.samples)) == ("germ_test_tank", "tank", 100)
+
+
 def test_turret_held_to_its_drive_and_set_to_the_shot():
     # The replay's yaw jumps 30 degrees in 0.04 s; without an install the drive is 45 deg/s (x1.3).
     samples = [convert.Sample(i * 0.04, 0.0, 0.0, 0.0, angles=(0.0, 0.0, 0.0), turrets=[(0.0 if i < 5 else 30.0, 0.0)])
