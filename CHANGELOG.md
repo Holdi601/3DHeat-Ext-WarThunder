@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.0
+
+- Every match is named by what it is: `<Map>/<Map>_<Mode>_<Type>[_<Event>-<Year>][_<TeamA>-vs-<TeamB>]_[<date>-]<id>`, for example
+  `Finland/Finland_Conquest_Realistic-Ground_2026-11-13-2b315cb7003adc4f-client.3dheat`. Sorted by name, the matches that belong together
+  stand together, so a group is picked and loaded in one go. `_` stands only between the fields; what a file does not say is
+  `unknown-mode` or `unknown-type`, never a guess; event and teams are there only when the file names them.
+
 ## 0.10.0
 
 - Explosions are written once: a server's replay holds nearly every other one twice, the same message one after the

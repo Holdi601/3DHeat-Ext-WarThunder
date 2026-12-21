@@ -32,6 +32,7 @@ from pathlib import Path
 from . import __version__, names
 from .container import pack
 from .convert import convert
+from .match_name import settle, stem_of
 from .wrpl import FormatError, read_header
 
 
@@ -158,11 +159,12 @@ def _run(args: argparse.Namespace, scratch: Path) -> int:
             print(f"failed {files[0]}: {type(e).__name__}: {e}")
             bad.append((files[0], str(e)))
             continue
-        if args.loose:
-            print(f"ok {table} {doc}")
-            continue
         try:
-            print(f"ok {pack(table, _info(doc))}")
+            if args.loose:
+                table = settle(table, args.out, "warthunder")[0]
+                print(f"ok {table} {table.with_name(stem_of(table.name) + '.match.json')}")
+                continue
+            print(f"ok {settle(pack(table, _info(doc)), args.out, 'warthunder')[0]}")
         except (OSError, ValueError, zipfile.BadZipFile) as e:
             print(f"failed {files[0]}: packing {table.name}: {e} (the loose files are kept)")
             bad.append((files[0], str(e)))
