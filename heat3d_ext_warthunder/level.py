@@ -194,10 +194,13 @@ DETAIL = {
 }
 DEFAULT_DETAIL = "high"
 #: How placed objects are written: "instanced" (each type once in its whole LOD chain, every placement an instance:
-#: the viewer picks the LOD by distance) or "baked" (one LOD per type chosen within a triangle budget, every
-#: placement melted into textured triangle parts, as before 0.12).
-OBJECT_MODES = ("instanced", "baked")
-DEFAULT_OBJECT_MODE = "instanced"
+#: the viewer picks the LOD by distance), "baked" (one LOD per type chosen within a triangle budget, every
+#: placement melted into textured triangle parts, as before 0.12) or "mixed" (the default: trees and bushes
+#: instanced, buildings and other objects baked). The viewer draws instanced kinds solid, without textures and
+#: without the see-through look its heat views give structures, so buildings stay baked by default until it can
+#: draw a kind as a structure (their kinds carry `extras.drawAs = "structure"` for that).
+OBJECT_MODES = ("mixed", "instanced", "baked")
+DEFAULT_OBJECT_MODE = "mixed"
 _GLYPH, _SHAPE = -1, -3  # stand-ins: a tree's crown, an object's collision shape (never a box: drawn, boxes are
 #                         cubes around objects)
 
@@ -402,6 +405,13 @@ def _add_objects(geo, game: "Game", level, name: str, record: dict, log, budget:
         _add_instanced(geo, ri, types, name, record, log, detail, textures, rg, generated, gen_stats, rect, missing,
                        t0, t_gen)
         return
+    if mode == "mixed":
+        # The plants instanced in their whole chain; buildings and other objects melted as below, so they keep the
+        # viewer's structure look (see-through shells over the heat, textures).
+        plants = [t for t in types if t.tree]
+        types = [t for t in types if not t.tree]
+        _add_instanced(geo, ri, plants, name, record, log, detail, textures, rg, generated, None, rect, {}, t0,
+                       t_gen, key="plants")
     dropped, lod_distance = _choose(types, budget)
     dropped = set(dropped)
     groups = {"buildings": ([], [], []), "trees": ([], [], [])}
@@ -570,10 +580,11 @@ def _type_shape(ri, t: "_Type", opt: int, textures: bool, small: dict):
 
 
 def _add_instanced(geo, ri, types: list, name: str, record: dict, log, detail: dict, textures: bool, rg, generated,
-                   gen_stats, rect, missing: dict, t0: float, t_gen: float) -> None:
+                   gen_stats, rect, missing: dict, t0: float, t_gen: float, key: str = "objects") -> None:
     """Every type as instanced kinds (`levelkinds`): its LOD chain from the finest the detail keeps (the game's LOD0
     at `high`) to the coarsest - a tree's crown glyph after its last mesh LOD, where the game shows its impostor -
-    each drawn up to the range the game gives it, every placement an instance."""
+    each drawn up to the range the game gives it, every placement an instance. The record goes to
+    `record["parts"][key]`."""
     from .levelkinds import chain, make_kinds
 
     small: dict = {}
@@ -600,7 +611,8 @@ def _add_instanced(geo, ri, types: list, name: str, record: dict, log, detail: d
             continue
         ds = ds[: len(shapes) - 1]
         family = "trees" if t.tree else "buildings"
-        ks, bad = make_kinds(t.name, "plants" if t.tree else "props", family, t.matrices, shapes, labels, ds or None)
+        ks, bad = make_kinds(t.name, "plants" if t.tree else "props", family, t.matrices, shapes, labels, ds or None,
+                             draw_as=None if t.tree else "structure")
         skipped += bad
         for k in ks:
             geo.kinds.append(k)
@@ -614,7 +626,7 @@ def _add_instanced(geo, ri, types: list, name: str, record: dict, log, detail: d
             file_tris += sum(tris)
             for lab in k.labels:
                 levels[lab] = levels.get(lab, 0) + 1
-    record["parts"]["objects"] = {
+    record["parts"][key] = {
         "mode": "instanced",
         "instances": counts, "types": len(types), "kinds": n_kinds, "mirroredInstances": int(mirrored),
         "unusablePlacements": int(skipped),
@@ -631,7 +643,7 @@ def _add_instanced(geo, ri, types: list, name: str, record: dict, log, detail: d
                 "trees end in a crown glyph where the game shows an impostor; without a render mesh an object is its "
                 "collision shape, a tree its glyph.",
     }
-    log(f"  objects: {counts['buildings']} buildings, {counts['trees']} trees and plants as {n_kinds} instanced kinds; "
+    log(f"  {key}: {counts['buildings']} buildings, {counts['trees']} trees and plants as {n_kinds} instanced kinds; "
         f"{finest_tris:,} triangles at the finest LODs, {coarsest_tris:,} at the coarsest, {file_tris:,} in the file"
         + (f"; {len(missing)} types without a shape" if missing else ""))
 

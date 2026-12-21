@@ -67,7 +67,7 @@ options:
 ```text
 usage: heat3d-wt-level extract [-h] [--all] -o OUT [--game GAME] [--max-grid MAX_GRID]
                                [--no-objects] [--detail {low,medium,high}]
-                               [--objects-mode {instanced,baked}]
+                               [--objects-mode {mixed,instanced,baked}]
                                [--max-object-triangles MAX_OBJECT_TRIANGLES]
                                [--no-generated] [--no-terrain-colour] [--no-texture]
                                [--skip-existing]
@@ -87,12 +87,13 @@ options:
                         ground sampling, ground colour and object budget over the tank
                         map (default high; low: 1,200,000 object triangles, medium:
                         3,500,000 object triangles, high: 4,500,000 object triangles)
-  --objects-mode {instanced,baked}
-                        instanced (default): each object type once in the game's whole
-                        LOD chain, every placement an instance, the viewer picks the
-                        LOD by distance (Level detail: Full = the game's finest);
-                        baked: one LOD per type within the object budget, melted into
-                        textured parts
+  --objects-mode {mixed,instanced,baked}
+                        mixed (default): trees and bushes instanced, buildings and
+                        other objects baked; instanced: every object type once in the
+                        game's whole LOD chain, every placement an instance, the
+                        viewer picks the LOD by distance (Level detail: Full = the
+                        game's finest); baked: one LOD per type within the object
+                        budget, melted into textured parts
   --max-object-triangles MAX_OBJECT_TRIANGLES
                         budget for baked objects (default: the --detail's): over it,
                         costly types step down a LOD, then to a crown or their

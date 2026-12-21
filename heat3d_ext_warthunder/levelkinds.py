@@ -41,6 +41,7 @@ class Kind:
     scale: np.ndarray  # (n, 3) float32
     rows: np.ndarray | None  # (n, 3, 4) float32 exact affine rows, or None when TRS says every placement exactly
     height: float  # the tallest placement's top above its foot
+    draw_as: str | None = None  # `extras.drawAs`: "structure" asks to be drawn with the level's structures
 
     @property
     def count(self) -> int:
@@ -127,7 +128,7 @@ def nearest_trs(a: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 
 def make_kinds(name: str, prefix: str, family: str, m: np.ndarray, shapes: list, labels: list,
-               lod_distances: list | None) -> tuple[list[Kind], int]:
+               lod_distances: list | None, draw_as: str | None = None) -> tuple[list[Kind], int]:
     """The kinds of one object type: its placements `m` (n, 3, 4, game) split by handedness, its shapes (game model
     frame: verts, faces wound as the game has them, sRGB colours) finest first. Returns the kinds and how many
     placements were left out (not finite, flat)."""
@@ -148,7 +149,7 @@ def make_kinds(name: str, prefix: str, family: str, m: np.ndarray, shapes: list,
         top = float(np.max(ks[0][0].astype(np.float64) @ aa[:, 1, :].T)) if len(ks[0][0]) else 0.0
         out.append(Kind(name + (" mirrored" if flip else ""), prefix, family, ks, list(labels),
                         list(lod_distances) if lod_distances else None, tt.astype(np.float32), q.astype(np.float32),
-                        s.astype(np.float32), rows, max(top, 0.0)))
+                        s.astype(np.float32), rows, max(top, 0.0), draw_as))
     return out, int((~ok).sum())
 
 

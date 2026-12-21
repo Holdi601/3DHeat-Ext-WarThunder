@@ -174,7 +174,8 @@ def test_build_writes_each_type_once_in_its_whole_lod_chain(tmp_path):
     mirrored = np.c_[np.diag([-1.0, 1.0, 1.0]), [40.0, 0.0, 20.0]]
     root = _level(tmp_path, [("hut", 0, [np.c_[np.eye(3), [20.0, 0.0, 20.0]], turn, mirrored]),
                              ("pine_tree", 1, [(10.0, 0.0, 50.0, 1.5)])])
-    rec = lv.build(lv.Game(root), root / "levels" / "lvl.bin", tmp_path / "out", log=lambda s: None)
+    rec = lv.build(lv.Game(root), root / "levels" / "lvl.bin", tmp_path / "out", log=lambda s: None,
+                   objects_mode="instanced")
     assert rec["detail"] == "high" and rec["objectsMode"] == "instanced"
     obj = rec["parts"]["objects"]
     assert obj["mode"] == "instanced" and obj["instances"] == {"buildings": 3, "trees": 1}
@@ -190,6 +191,7 @@ def test_build_writes_each_type_once_in_its_whole_lod_chain(tmp_path):
     hut = nodes["props:lvl hut"]
     assert hut["extras"]["kind"] == "hut" and hut["extras"]["levels"] == ["lod0", "lod1"]
     assert hut["extras"]["lodDistances"] == [80.0] and hut["extras"]["triangles"] == [13, 12]
+    assert hut["extras"]["drawAs"] == "structure"  # a building asks for the structures' look
     assert len(hut["extras"]["lods"]) == 1 and hut["extras"]["count"] == 2
     attrs = hut["extensions"]["EXT_mesh_gpu_instancing"]["attributes"]
     t = _accessor(doc, body, attrs["TRANSLATION"])
@@ -205,7 +207,7 @@ def test_build_writes_each_type_once_in_its_whole_lod_chain(tmp_path):
     # A tree's last mesh level, then its crown glyph out past the game's range for it.
     pine = nodes["plants:lvl pine_tree"]
     assert pine["extras"]["levels"] == ["lod0", "glyph"] and pine["extras"]["lodDistances"] == [120.0]
-    assert pine["extras"]["family"] == "trees"
+    assert pine["extras"]["family"] == "trees" and "drawAs" not in pine["extras"]
 
 
 def test_vertex_colours_follow_the_texture(tmp_path):
@@ -213,7 +215,7 @@ def test_vertex_colours_follow_the_texture(tmp_path):
     img[:, :32] = (200, 30, 30)  # u < 0.5 red
     img[:, 32:] = (30, 30, 200)  # u >= 0.5 blue
     root = _level(tmp_path, [("hut", 0, [np.c_[np.eye(3), [20.0, 0.0, 20.0]]])], uv=True, image=img)
-    lv.build(lv.Game(root), root / "levels" / "lvl.bin", tmp_path / "out", log=lambda s: None)
+    lv.build(lv.Game(root), root / "levels" / "lvl.bin", tmp_path / "out", log=lambda s: None, objects_mode="instanced")
     doc, body = _doc(tmp_path / "out" / "lvl.glb")
     hut = next(n for n in doc["nodes"] if n["name"] == "props:lvl hut")
     attrs = doc["meshes"][hut["mesh"]]["primitives"][0]["attributes"]
@@ -223,7 +225,8 @@ def test_vertex_colours_follow_the_texture(tmp_path):
     left, right = col[pos[:, 0] < -0.5], col[pos[:, 0] > 0.5]
     assert (left[:, 0] > left[:, 2]).all() and (right[:, 2] > right[:, 0]).all()
     # Without images the material's one colour.
-    lv.build(lv.Game(root), root / "levels" / "lvl.bin", tmp_path / "out2", textures=False, log=lambda s: None)
+    lv.build(lv.Game(root), root / "levels" / "lvl.bin", tmp_path / "out2", textures=False, log=lambda s: None,
+             objects_mode="instanced")
     doc, body = _doc(tmp_path / "out2" / "lvl.glb")
     hut = next(n for n in doc["nodes"] if n["name"] == "props:lvl hut")
     col = _accessor(doc, body, doc["meshes"][hut["mesh"]]["primitives"][0]["attributes"]["COLOR_0"])
@@ -235,10 +238,24 @@ def test_lower_detail_starts_the_chain_further_down(tmp_path):
     saved = lv.DETAIL["low"]["finest"]
     try:
         lv.DETAIL["low"]["finest"] = 12  # the walls alone fit
-        rec = lv.build(lv.Game(root), root / "levels" / "lvl.bin", tmp_path / "out", detail="low", log=lambda s: None)
+        rec = lv.build(lv.Game(root), root / "levels" / "lvl.bin", tmp_path / "out", detail="low", log=lambda s: None,
+                       objects_mode="instanced")
     finally:
         lv.DETAIL["low"]["finest"] = saved
     assert rec["parts"]["objects"]["levelsKept"] == {"lod1": 1}
     doc, _ = _doc(tmp_path / "out" / "lvl.glb")
     hut = next(n for n in doc["nodes"] if n["name"] == "props:lvl hut")
     assert hut["extras"]["lods"] == [] and "lodDistances" not in hut["extras"]
+
+
+def test_mixed_by_default_trees_instanced_buildings_melted(tmp_path):
+    root = _level(tmp_path, [("hut", 0, [np.c_[np.eye(3), [20.0, 0.0, 20.0]]]), ("pine_tree", 1, [(10.0, 0.0, 50.0, 1.5)])])
+    rec = lv.build(lv.Game(root), root / "levels" / "lvl.bin", tmp_path / "out", log=lambda s: None)
+    assert rec["objectsMode"] == "mixed"
+    assert rec["parts"]["plants"]["mode"] == "instanced" and rec["parts"]["plants"]["instances"] == {"buildings": 0, "trees": 1}
+    obj = rec["parts"]["objects"]
+    assert obj["mode"] == "baked" and obj["instances"] == {"buildings": 1, "trees": 0} and obj["drawnAs"] == {"lod0": 1}
+    assert rec["triangles"]["structure:lvl buildings"] == 13 and "structure:lvl trees" not in rec["triangles"]
+    doc, _ = _doc(tmp_path / "out" / "lvl.glb")
+    inst = [n["name"] for n in doc["nodes"] if "extensions" in n]
+    assert inst == ["plants:lvl pine_tree"]

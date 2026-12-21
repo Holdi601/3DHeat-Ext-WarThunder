@@ -427,6 +427,8 @@ def write_glb(
                   "height": round(float(k.height), 3)}
         if k.lod_distances:
             extras["lodDistances"] = [float(d) for d in k.lod_distances]
+        if getattr(k, "draw_as", None):
+            extras["drawAs"] = k.draw_as
         nodes.append({"name": label, "mesh": ids[0],
                       "extensions": {"EXT_mesh_gpu_instancing": {"attributes": attrs}}, "extras": extras})
 

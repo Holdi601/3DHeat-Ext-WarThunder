@@ -160,7 +160,7 @@ heat3d-wt-level extract --all -o levels --skip-existing
 | `-o`, `--out` | required | output folder; each level goes in `<out>/<level>/` |
 | `--game FOLDER` | found | the War Thunder folder; also `HEAT3D_WT_GAME` (`list` takes it too) |
 | `--detail low/medium/high` | `high` | ground sampling, ground colour and the finest object LOD kept over the tank map (`high`: the game's own LOD0) |
-| `--objects-mode instanced/baked` | `instanced` | instanced: each object type once in the game's whole LOD chain, every placement an instance, the viewer picks the LOD by distance; baked: one LOD per type within a budget, melted into textured parts |
+| `--objects-mode mixed/instanced/baked` | `mixed` | mixed: trees and bushes instanced, buildings baked; instanced: every object type once in the game's whole LOD chain, every placement an instance, the viewer picks the LOD by distance; baked: one LOD per type within a budget, melted into textured parts |
 | `--max-object-triangles N` | the detail's | the baked objects' budget: over it, costly types step down a level of detail, then to a crown or their collision shape, then are left out |
 | `--max-grid N` | 1024 | heightmap samples a side, per part |
 | `--no-objects`, `--no-generated` | off | leave out placed objects; leave out generated ones (forests, towns) |

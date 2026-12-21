@@ -59,7 +59,8 @@ def main(argv: list[str] | None = None) -> int:
                     help=f"ground sampling, ground colour and object budget over the tank map (default {DEFAULT_DETAIL}; "
                          + ", ".join(f"{k}: {v['objects']:,} object triangles" for k, v in DETAIL.items()) + ")")
     ex.add_argument("--objects-mode", choices=list(OBJECT_MODES), default=DEFAULT_OBJECT_MODE,
-                    help="instanced (default): each object type once in the game's whole LOD chain, every placement an "
+                    help="mixed (default): trees and bushes instanced, buildings and other objects baked; "
+                         "instanced: every object type once in the game's whole LOD chain, every placement an "
                          "instance, the viewer picks the LOD by distance (Level detail: Full = the game's finest); "
                          "baked: one LOD per type within the object budget, melted into textured parts")
     ex.add_argument("--max-object-triangles", type=int, default=None,
