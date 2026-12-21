@@ -20,7 +20,8 @@ from pathlib import Path
 
 from . import __version__
 from .install import find_game
-from .level import DEFAULT_DETAIL, DEFAULT_MAX_GRID, DETAIL, Game, build, describe
+from .level import (DEFAULT_DETAIL, DEFAULT_MAX_GRID, DEFAULT_OBJECT_MODE, DETAIL, OBJECT_MODES, Game, build,
+                    describe)
 
 
 def _game(args) -> Game | None:
@@ -57,8 +58,12 @@ def main(argv: list[str] | None = None) -> int:
     ex.add_argument("--detail", choices=list(DETAIL), default=DEFAULT_DETAIL,
                     help=f"ground sampling, ground colour and object budget over the tank map (default {DEFAULT_DETAIL}; "
                          + ", ".join(f"{k}: {v['objects']:,} object triangles" for k, v in DETAIL.items()) + ")")
+    ex.add_argument("--objects-mode", choices=list(OBJECT_MODES), default=DEFAULT_OBJECT_MODE,
+                    help="instanced (default): each object type once in the game's whole LOD chain, every placement an "
+                         "instance, the viewer picks the LOD by distance (Level detail: Full = the game's finest); "
+                         "baked: one LOD per type within the object budget, melted into textured parts")
     ex.add_argument("--max-object-triangles", type=int, default=None,
-                    help="budget for objects (default: the --detail's): over it, costly types step down a LOD, then to a crown or their collision shape, then are left out")
+                    help="budget for baked objects (default: the --detail's): over it, costly types step down a LOD, then to a crown or their collision shape, then are left out")
     ex.add_argument("--no-generated", action="store_true", help="leave out the objects the land classes generate (forests, towns)")
     ex.add_argument("--no-terrain-colour", action="store_true", help="texture the ground with the tactical map, not the land classes")
     ex.add_argument("--no-texture", action="store_true", help="no images: the ground without the tactical map, objects in their colours only")
@@ -116,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
             rec = build(game, p, dest, max_grid=args.max_grid, textures=not args.no_texture, objects=not args.no_objects,
                         max_object_triangles=args.max_object_triangles, detail=args.detail,
                         generate=not args.no_generated, terrain=not args.no_terrain_colour,
-                        log=lambda s: print(s, flush=True))
+                        log=lambda s: print(s, flush=True), objects_mode=args.objects_mode)
             print(f"ok {dest / (p.stem + '.glb')} {sum(rec['triangles'].values())} triangles {rec['seconds']} s", flush=True)
         except Exception as e:
             failed += 1

@@ -67,6 +67,7 @@ options:
 ```text
 usage: heat3d-wt-level extract [-h] [--all] -o OUT [--game GAME] [--max-grid MAX_GRID]
                                [--no-objects] [--detail {low,medium,high}]
+                               [--objects-mode {instanced,baked}]
                                [--max-object-triangles MAX_OBJECT_TRIANGLES]
                                [--no-generated] [--no-terrain-colour] [--no-texture]
                                [--skip-existing]
@@ -84,12 +85,18 @@ options:
   --no-objects          leave out buildings, trees and other placed objects
   --detail {low,medium,high}
                         ground sampling, ground colour and object budget over the tank
-                        map (default medium; low: 1,200,000 object triangles, medium:
+                        map (default high; low: 1,200,000 object triangles, medium:
                         3,500,000 object triangles, high: 4,500,000 object triangles)
+  --objects-mode {instanced,baked}
+                        instanced (default): each object type once in the game's whole
+                        LOD chain, every placement an instance, the viewer picks the
+                        LOD by distance (Level detail: Full = the game's finest);
+                        baked: one LOD per type within the object budget, melted into
+                        textured parts
   --max-object-triangles MAX_OBJECT_TRIANGLES
-                        budget for objects (default: the --detail's): over it, costly
-                        types step down a LOD, then to a crown or their collision
-                        shape, then are left out
+                        budget for baked objects (default: the --detail's): over it,
+                        costly types step down a LOD, then to a crown or their
+                        collision shape, then are left out
   --no-generated        leave out the objects the land classes generate (forests,
                         towns)
   --no-terrain-colour   texture the ground with the tactical map, not the land classes

@@ -183,7 +183,7 @@ def test_build_draws_render_meshes_with_their_colours(tmp_path):
     res.mkdir(parents=True)
     (res / "a.grp").write_bytes(levelsynth.grp_pack({"hut": (RENDINST_CLASS, _hut())}))
     (res / "riDesc.bin").write_bytes(_ri_desc())
-    rec = lv.build(lv.Game(root), root / "levels" / "lvl.bin", tmp_path / "out", detail="high", log=lambda s: None)
+    rec = lv.build(lv.Game(root), root / "levels" / "lvl.bin", tmp_path / "out", detail="high", log=lambda s: None, objects_mode="baked")
     obj = rec["parts"]["objects"]
     assert obj["instances"] == {"buildings": 1, "trees": 0} and obj["drawnAs"] == {"lod0": 1}
     assert obj["triangles"] == 12 and rec["triangles"]["structure:lvl buildings"] == 12
@@ -245,7 +245,7 @@ def test_build_draws_objects_with_their_textures(tmp_path):
     rgb = np.zeros((8, 8, 3), np.uint8)
     rgb[..., 0] = 180
     (res / "huts.dxp.bin").write_bytes(levelsynth.texture_pack("hut_d", rgb))
-    rec = lv.build(lv.Game(root), root / "levels" / "lvl.bin", tmp_path / "out", detail="high", log=lambda s: None)
+    rec = lv.build(lv.Game(root), root / "levels" / "lvl.bin", tmp_path / "out", detail="high", log=lambda s: None, objects_mode="baked")
     obj = rec["parts"]["objects"]
     assert obj["textured"]["parts"] == 1 and obj["textured"]["triangles"] == 24 and obj["triangles"] == 24
     assert rec["triangles"]["structure:lvl buildings hut_d"] == 24 and "structure:lvl buildings" not in rec["triangles"]
@@ -258,7 +258,7 @@ def test_build_draws_objects_with_their_textures(tmp_path):
     mat = doc["materials"][prim["material"]]
     assert "baseColorTexture" in mat["pbrMetallicRoughness"]
     # Without images the same objects keep their colours.
-    rec = lv.build(lv.Game(root), root / "levels" / "lvl.bin", tmp_path / "out2", detail="high", textures=False,
+    rec = lv.build(lv.Game(root), root / "levels" / "lvl.bin", tmp_path / "out2", detail="high", textures=False, objects_mode="baked",
                    log=lambda s: None)
     assert rec["triangles"]["structure:lvl buildings"] == 24
 

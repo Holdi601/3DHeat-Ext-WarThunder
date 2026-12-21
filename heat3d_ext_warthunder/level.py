@@ -26,8 +26,10 @@ What goes in:
   `mapCoord0/1` and `tankMapCoord0/1`, and as the ground's texture where they
   cover it.
 
-Buildings and other placed objects (`RIGz`, the render-instance generator, and
-the collision shapes in `content/base/res/*.grp`) are not read.
+- the placed objects: the fixed ones (`RIGz`) and those the land classes
+  generate over the tank map (forests, bushes, town blocks), by default each
+  type once in its whole LOD chain as an instanced kind (`levelkinds`), every
+  placement an instance, so the viewer draws each at the LOD the game would.
 """
 
 from __future__ import annotations
@@ -180,15 +182,22 @@ DEFAULT_MAX_OBJECT_TRIANGLES = 4_000_000
 #: `per_object` the most triangles one object may have before a coarser LOD is taken; `terrain_mpp` the ground
 #: colour's metres per pixel; `whole_grid` the samples a side of a level without a tank map (air maps), drawn
 #: whole at one step when `max_grid` is left at its default; `density` the share of generated objects kept, by kind.
+#: `finest` is, for instanced objects (the default), the most triangles the finest kept LOD of a type may have
+#: (None: the game's own finest, LOD0, so the viewer's "Level detail: Full" is the game's look).
 DETAIL = {
     "low": {"core": 0.5, "core_step": 4, "ring_step": 8, "ground": 300_000, "objects": 1_200_000, "per_object": 1_500, "terrain_mpp": 4.0, "whole_grid": 1024,
-            "density": {"trees": 0.35, "bushes": 0.2, "props": 0.5, "buildings": 1.0}},
+            "density": {"trees": 0.35, "bushes": 0.2, "props": 0.5, "buildings": 1.0}, "finest": 1_500},
     "medium": {"core": 0.5, "core_step": 2, "ring_step": 4, "ground": 1_000_000, "objects": 3_500_000, "per_object": 4_000, "terrain_mpp": 2.0, "whole_grid": 1024,
-               "density": {"trees": 0.7, "bushes": 0.5, "props": 1.0, "buildings": 1.0}},
+               "density": {"trees": 0.7, "bushes": 0.5, "props": 1.0, "buildings": 1.0}, "finest": 12_000},
     "high": {"core": 0.5, "core_step": 1, "ring_step": 2, "ground": 3_700_000, "objects": 4_500_000, "per_object": 12_000, "terrain_mpp": 1.0, "whole_grid": 2048,
-             "density": {"trees": 1.0, "bushes": 1.0, "props": 1.0, "buildings": 1.0}},
+             "density": {"trees": 1.0, "bushes": 1.0, "props": 1.0, "buildings": 1.0}, "finest": None},
 }
-DEFAULT_DETAIL = "medium"
+DEFAULT_DETAIL = "high"
+#: How placed objects are written: "instanced" (each type once in its whole LOD chain, every placement an instance:
+#: the viewer picks the LOD by distance) or "baked" (one LOD per type chosen within a triangle budget, every
+#: placement melted into textured triangle parts, as before 0.12).
+OBJECT_MODES = ("instanced", "baked")
+DEFAULT_OBJECT_MODE = "instanced"
 _GLYPH, _SHAPE = -1, -3  # stand-ins: a tree's crown, an object's collision shape (never a box: drawn, boxes are
 #                         cubes around objects)
 
@@ -311,7 +320,7 @@ def _choose(types: list[_Type], budget: int) -> tuple[list[str], float]:
 
 def _add_objects(geo, game: "Game", level, name: str, record: dict, log, budget: int = DEFAULT_MAX_OBJECT_TRIANGLES,
                  detail: dict | None = None, generate: bool = True, rect=None, kinds=None,
-                 textures: bool = True) -> None:
+                 textures: bool = True, mode: str = DEFAULT_OBJECT_MODE) -> None:
     """The level's objects as structure parts: the fixed ones (RIGz) and, with `generate`, those its land classes
     generate (forests, bushes, town blocks), each drawn by its render mesh at the finest LOD the budget allows and
     coloured by its materials' textures. Objects without a render mesh fall back to their collision shape, trees
@@ -389,6 +398,10 @@ def _add_objects(geo, game: "Game", level, name: str, record: dict, log, budget:
         scale = float(np.abs(np.linalg.det(m[0, :, :3])))
         types.append(_Type(obj, tree, m, options, pick, max((x1 - x0) * (y1 - y0) * (z1 - z0), 0.0) * scale,
                            box, shape, generated.get(obj, 0), pick))
+    if mode == "instanced":
+        _add_instanced(geo, ri, types, name, record, log, detail, textures, rg, generated, gen_stats, rect, missing,
+                       t0, t_gen)
+        return
     dropped, lod_distance = _choose(types, budget)
     dropped = set(dropped)
     groups = {"buildings": ([], [], []), "trees": ([], [], [])}
@@ -459,14 +472,9 @@ def _add_objects(geo, game: "Game", level, name: str, record: dict, log, budget:
                 texture=img, alpha_cutoff=plan.cutoff if img.shape[2] == 4 else None,
                 repeat=bool((uvs < -0.001).any() or (uvs > 1.001).any()))
         image_bytes += img.size
-    gen_record = None
-    if gen_stats is not None:
-        gen_record = {k: gen_stats[k] for k in ("instances", "kinds", "tried", "seconds", "missingLandClasses", "error")
-                      if k in gen_stats}
-        gen_record["perLandClass"] = gen_stats.get("landClasses")
-        gen_record["rect"] = list(rect) if rect is not None else None
-        gen_record["density"] = detail.get("density")
+    gen_record = _gen_record(gen_stats, rect, detail)
     record["parts"]["objects"] = {
+        "mode": "baked",
         "instances": counts, "types": len(types), "triangles": int(tris), "budget": budget,
         "lodDistance": lod_distance if np.isfinite(lod_distance) else "coarsest",
         "fixed": int(sum(sum(len(x) for x in p.matrices) for p in rg.placed.values())),
@@ -485,6 +493,147 @@ def _add_objects(geo, game: "Game", level, name: str, record: dict, log, budget:
     log(f"  objects: {counts['buildings']} buildings, {counts['trees']} trees and plants, {tris:,} triangles "
         f"({sum(generated.values())} generated; drawn as {drawn_as}; {len(missing)} types without a shape"
         + (f", {len(dropped)} types left out to stay within {budget:,} triangles" if dropped else "") + ")")
+
+
+def _gen_record(gen_stats, rect, detail: dict) -> dict | None:
+    if gen_stats is None:
+        return None
+    out = {k: gen_stats[k] for k in ("instances", "kinds", "tried", "seconds", "missingLandClasses", "error")
+           if k in gen_stats}
+    out["perLandClass"] = gen_stats.get("landClasses")
+    out["rect"] = list(rect) if rect is not None else None
+    out["density"] = detail.get("density")
+    return out
+
+
+#: Texels a side a material's image is averaged down to before each vertex takes the colour under its texture
+#: coordinates: the image's regions (a roof's tiles, a wall's plaster and its trim, an atlas's parts) without the
+#: speckle of single texels.
+VERTEX_COLOUR_TEXELS = 32
+
+
+def _linear(c: np.ndarray) -> np.ndarray:
+    c = np.asarray(c, np.float32) / 255.0
+    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4).astype(np.float32)
+
+
+def _texture_colours(ri, look, name: str, small: dict) -> np.ndarray:
+    """Each vertex's linear colour from its material's image at its texture coordinates (the image averaged down to
+    `VERTEX_COLOUR_TEXELS` a side, tiling wrapped). A cut-out material (leaves, fences: what the viewer would show is
+    the part its alpha keeps) and a vertex without coordinates keep the material's colour."""
+    cols = look.colours.copy()
+    if look.plans is None or look.uvs is None or look.mats is None:
+        return cols
+    mats = ri.desc.materials(name)
+    n = VERTEX_COLOUR_TEXELS
+    for k in np.unique(look.mats):
+        k = int(k)
+        plan = look.plans[k] if k < len(look.plans) else None
+        if plan is None or k >= len(mats):
+            continue
+        img = ri.object_image(plan, mats[k])
+        if img is None or img.ndim != 3 or img.shape[2] != 3:
+            continue
+        if id(img) not in small:
+            from PIL import Image
+
+            small[id(img)] = (img, _linear(np.asarray(Image.fromarray(np.ascontiguousarray(img)).resize((n, n), Image.BOX))))
+        lut = small[id(img)][1]
+        vs = np.unique(look.faces[look.mats == k])
+        uv = look.uvs[vs]
+        ok = np.isfinite(uv).all(1)
+        vs, uv = vs[ok], uv[ok]
+        # Inside 0..1 as they are (a corner at 1.0 is the image's last texel, not its first); tiling ones wrapped.
+        uu = np.where((uv >= 0.0) & (uv <= 1.0), uv, np.mod(uv, 1.0))
+        x = np.clip((uu[:, 0] * n).astype(np.int64), 0, n - 1)
+        y = np.clip((uu[:, 1] * n).astype(np.int64), 0, n - 1)
+        cols[vs] = lut[y, x]
+    return cols
+
+
+def _type_shape(ri, t: "_Type", opt: int, textures: bool, small: dict):
+    """One option of a type as a shape in its own (game model) frame: vertices, faces as the game winds them, linear
+    colours; None when the LOD has nothing to draw."""
+    if opt == _GLYPH:
+        sv, sf, crown = _tree_glyph(t.box, bool(CONIFER.search(t.name.lower())))
+        leaves = ri.leaf_colour(t.name) if (ri is not None and t.shape is None) else None
+        sc = np.where(crown[:, None], leaves if leaves is not None else np.float32([0.05, 0.09, 0.03]),
+                      np.float32([0.09, 0.06, 0.04])).astype(np.float32)
+        return sv, sf, sc
+    if opt == _SHAPE:
+        return t.shape.verts, t.shape.faces, np.tile(np.float32([0.36, 0.32, 0.27]), (len(t.shape.verts), 1))
+    look = ri.look(t.name, opt, textured=textures)
+    if look is None or not len(look.faces):
+        return None
+    cols = _texture_colours(ri, look, t.name, small) if textures else look.colours
+    return look.verts, look.faces, cols
+
+
+def _add_instanced(geo, ri, types: list, name: str, record: dict, log, detail: dict, textures: bool, rg, generated,
+                   gen_stats, rect, missing: dict, t0: float, t_gen: float) -> None:
+    """Every type as instanced kinds (`levelkinds`): its LOD chain from the finest the detail keeps (the game's LOD0
+    at `high`) to the coarsest - a tree's crown glyph after its last mesh LOD, where the game shows its impostor -
+    each drawn up to the range the game gives it, every placement an instance."""
+    from .levelkinds import chain, make_kinds
+
+    small: dict = {}
+    counts = {"buildings": 0, "trees": 0}
+    levels: dict[str, int] = {}
+    finest_tris = coarsest_tris = file_tris = 0
+    mirrored = skipped = 0
+    n_kinds = 0
+    for t in types:
+        kept, dists = chain(t.options, detail.get("finest"))
+        shapes, labels, ds = [], [], []
+        for i, (opt, _n, _rng) in enumerate(kept):
+            s = _type_shape(ri, t, opt, textures, small)
+            if s is None:
+                if ds and i < len(dists):
+                    ds[-1] = dists[i]  # the finer shape before it is drawn out to where this one would have ended
+                continue
+            v, f, c = s
+            shapes.append((v, f, _srgb(c)))
+            labels.append("glyph" if opt == _GLYPH else "collision" if opt == _SHAPE else f"lod{opt}")
+            if i < len(dists):
+                ds.append(dists[i])
+        if not shapes:
+            continue
+        ds = ds[: len(shapes) - 1]
+        family = "trees" if t.tree else "buildings"
+        ks, bad = make_kinds(t.name, "plants" if t.tree else "props", family, t.matrices, shapes, labels, ds or None)
+        skipped += bad
+        for k in ks:
+            geo.kinds.append(k)
+            n_kinds += 1
+            counts[family] += k.count
+            if k.name.endswith(" mirrored"):
+                mirrored += k.count
+            tris = k.triangles
+            finest_tris += k.count * tris[0]
+            coarsest_tris += k.count * tris[-1]
+            file_tris += sum(tris)
+            for lab in k.labels:
+                levels[lab] = levels.get(lab, 0) + 1
+    record["parts"]["objects"] = {
+        "mode": "instanced",
+        "instances": counts, "types": len(types), "kinds": n_kinds, "mirroredInstances": int(mirrored),
+        "unusablePlacements": int(skipped),
+        "trianglesFinest": int(finest_tris), "trianglesCoarsest": int(coarsest_tris), "trianglesInFile": int(file_tris),
+        "finestCap": detail.get("finest"),
+        "levelsKept": dict(sorted(levels.items())),
+        "fixed": int(sum(sum(len(x) for x in p.matrices) for p in rg.placed.values())),
+        "generated": _gen_record(gen_stats, rect, detail),
+        "withoutShape": {"types": len(missing), "instances": int(sum(missing.values())), "names": sorted(missing)[:200]},
+        "seconds": {"generate": round(t_gen, 1), "total": round(time.time() - t0, 1)},
+        "note": "each object type once in its LOD chain (EXT_mesh_gpu_instancing nodes props:/plants:, extras.lods "
+                "coarser shapes, extras.lodDistances the game's LOD ranges in metres), every placement an instance; "
+                "vertex colours from each material's texture under the vertex (cut-outs: the material's colour); "
+                "trees end in a crown glyph where the game shows an impostor; without a render mesh an object is its "
+                "collision shape, a tree its glyph.",
+    }
+    log(f"  objects: {counts['buildings']} buildings, {counts['trees']} trees and plants as {n_kinds} instanced kinds; "
+        f"{finest_tris:,} triangles at the finest LODs, {coarsest_tris:,} at the coarsest, {file_tris:,} in the file"
+        + (f"; {len(missing)} types without a shape" if missing else ""))
 
 
 def _place(m: np.ndarray, sv: np.ndarray, sf: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -636,6 +785,7 @@ class Geometry:
     colours: list = field(default_factory=list)
     count: int = 0
     dropped: dict = field(default_factory=dict)  # part name -> triangles left out (see `add`)
+    kinds: list = field(default_factory=list)  # instanced object kinds (`levelkinds.Kind`)
 
     def add(self, name: str, verts: np.ndarray, faces: np.ndarray, *, uv=None, texture=None, colour=None, extras=None,
             vcolours=None, alpha_cutoff=None, repeat=False):
@@ -759,13 +909,14 @@ def _add_rings(geo: Geometry, hm: Heightmap, name: str, tank_rect, preset: dict,
 
 def build(game: Game, level_path: Path, out_dir: Path, *, max_grid: int = DEFAULT_MAX_GRID,
           textures: bool = True, objects: bool = True, max_object_triangles: int | None = None,
-          detail: str = DEFAULT_DETAIL, generate: bool = True, terrain: bool = True, log=print) -> dict:
+          detail: str = DEFAULT_DETAIL, generate: bool = True, terrain: bool = True, log=print,
+          objects_mode: str = DEFAULT_OBJECT_MODE) -> dict:
     """Write `<out>/<level>.glb`, `.json` and the map PNGs. Returns the record written to the JSON.
 
     `detail` (low, medium, high) sets the ground's sampling over the tank map, the ground colour's resolution and
     the objects' triangle budget (`max_object_triangles` overrides it); `generate` adds the objects the land classes
     generate over the tank map; `terrain` colours the ground over the tank map from the land classes and roads
-    instead of the tactical map."""
+    instead of the tactical map; `objects_mode` (`OBJECT_MODES`) how placed objects are written."""
     t0 = time.time()
     preset = DETAIL[detail]
     budget = max_object_triangles if max_object_triangles is not None else preset["objects"]
@@ -782,6 +933,7 @@ def build(game: Game, level_path: Path, out_dir: Path, *, max_grid: int = DEFAUL
         "blocks": level.tags,
         "parts": {},
         "detail": detail,
+        "objectsMode": objects_mode if objects else None,
         "notRead": ["the water heightmap (WHM) where a level has one"],
     }
     water_level = float(blk.get("water_level", 0.0)) if blk is not None else 0.0
@@ -914,7 +1066,7 @@ def build(game: Game, level_path: Path, out_dir: Path, *, max_grid: int = DEFAUL
     if objects and geo.parts:
         t1 = time.time()
         _add_objects(geo, game, level, name, record, log, budget, preset, generate and tank_rect is not None,
-                     rect=tank_rect, textures=textures)
+                     rect=tank_rect, textures=textures, mode=objects_mode)
         timings["objects"] = round(time.time() - t1, 1)
     if not geo.parts:
         raise ValueError(f"{name}: no heightmap and no land mesh")
@@ -940,7 +1092,7 @@ def build(game: Game, level_path: Path, out_dir: Path, *, max_grid: int = DEFAUL
                                   for c, v in zip(geo.colours, geo.verts)])
     glb_path = out_dir / f"{name}.glb"
     tmp = glb_path.with_suffix(".glb.part")
-    write_glb(tmp, positions, parts=geo.parts, uvs=uvs, colours=colours)
+    write_glb(tmp, positions, parts=geo.parts, uvs=uvs, colours=colours, kinds=geo.kinds, level=name)
     _replace(tmp, glb_path)
     timings["write"] = round(time.time() - t1, 1)
     record["triangles"] = {p.name: int(len(p.faces)) for p in geo.parts}

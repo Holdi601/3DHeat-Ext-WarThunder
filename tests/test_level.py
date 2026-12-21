@@ -240,7 +240,7 @@ def test_build_places_objects(tmp_path):
     blob = levelsynth.collision_resource([(((-2, 0, -2), (2, 3, 2)), np.r_[np.eye(3), [[0, 0, 0]]])], None)
     (res / "a.grp").write_bytes(levelsynth.grp_pack({"hut_collision": (collision.COLLISION_CLASS, blob),
                                                      "oak_tree_collision": (collision.COLLISION_CLASS, blob)}))
-    rec = build(game, game.levels()[0], tmp_path / "out", log=lambda s: None)
+    rec = build(game, game.levels()[0], tmp_path / "out", log=lambda s: None, objects_mode="baked")
     doc, names = _glb_nodes(tmp_path / "out" / "lvl.glb")
     assert "structure:lvl buildings" in names and "structure:lvl trees" in names
     assert rec["parts"]["objects"]["instances"] == {"buildings": 1, "trees": 1}

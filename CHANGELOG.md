@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.12.0
+
+- Levels keep the game's own detail for every placed object: each object type is written once in its whole LOD
+  chain (the game's LOD0 down to its coarsest, and a tree's crown glyph where the game shows an impostor), every
+  placement an instance (`props:<level> <object>`, `plants:<level> <object>`: glTF `EXT_mesh_gpu_instancing`,
+  `extras.lods`, `extras.lodDistances` = the game's LOD ranges). The 3DHeat viewer draws each placement at the LOD the
+  game would at that distance; its Level detail: Full shows LOD0 everywhere. Before, one LOD per type was chosen to
+  fit a triangle budget (on a town map mostly LOD2-3, every tree a crown). Vertex colours come from each material's
+  texture under the vertex. Mirrored placements get a kind of their own; stretched ones their exact rows (`_ROW0..2`).
+- `--detail` defaults to `high` (ground every heightmap sample in the middle of the tank map, all generated plants).
+- `--objects-mode baked` keeps the old way (one LOD within `--max-object-triangles`, textured parts).
+
 ## 0.11.0
 
 - Every match is named by what it is: `<Map>/<Map>_<Mode>_<Type>[_<Event>-<Year>][_<TeamA>-vs-<TeamB>]_[<date>-]<id>`, for example

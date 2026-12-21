@@ -155,9 +155,13 @@ def write_glb(
     uvs: np.ndarray | None = None,
     quantize: bool = True,
     repeat: bool = False,
+    kinds: list | None = None,
+    level: str = "",
 ) -> Path:
     """
-    Write a mesh, as one part or as several.
+    Write a mesh, as one part or as several, and any instanced kinds (`levelkinds.Kind`): each a node with
+    `EXT_mesh_gpu_instancing` over its finest shape, its coarser shapes' meshes in `extras.lods`, the distance up to
+    which each but the last is drawn in `extras.lodDistances`.
 
     With `quantize`, the default, normals are written as signed bytes
     (`KHR_mesh_quantization`), UVs as normalised shorts and colours as
@@ -373,6 +377,59 @@ def write_glb(
             node["extras"] = part.extras
         nodes.append(node)
 
+    plain = None
+
+    def shape_mesh(label: str, verts: np.ndarray, faces: np.ndarray, cols: np.ndarray) -> int:
+        nonlocal plain
+        if plain is None:
+            materials.append({"name": "instanced", "pbrMetallicRoughness": {
+                "baseColorFactor": [1.0, 1.0, 1.0, 1.0], "metallicFactor": 0.0, "roughnessFactor": 1.0}})
+            plain = len(materials) - 1
+        verts = np.ascontiguousarray(verts, np.float32)
+        faces = np.ascontiguousarray(faces, np.uint32)
+        nrm = compute_normals(verts.astype(np.float64), faces.astype(np.int64))
+        attrs = {
+            "POSITION": add_accessor(add_view(verts.tobytes(), _ARRAY_BUFFER), len(verts), "VEC3", _FLOAT,
+                                     min=verts.min(axis=0).tolist(), max=verts.max(axis=0).tolist()),
+            "NORMAL": (add_accessor(add_view(_normals_bytes(nrm), _ARRAY_BUFFER, stride=4), len(verts), "VEC3",
+                                    _BYTE, normalized=True) if quantize
+                       else add_accessor(add_view(nrm.tobytes(), _ARRAY_BUFFER), len(verts), "VEC3", _FLOAT)),
+            "COLOR_0": add_accessor(add_view(_colours_bytes(np.asarray(cols, np.float32)), _ARRAY_BUFFER, stride=4),
+                                    len(verts), "VEC3", _UNSIGNED_BYTE, normalized=True),
+        }
+        short = len(verts) <= 65535
+        idx = add_accessor(add_view(faces.astype("<u2" if short else "<u4").tobytes(), _ELEMENT_ARRAY_BUFFER),
+                           int(faces.size), "SCALAR", _UNSIGNED_SHORT if short else _UNSIGNED_INT)
+        meshes.append({"name": label, "primitives": [{"attributes": attrs, "indices": idx, "material": plain}]})
+        return len(meshes) - 1
+
+    def instance_accessor(data: np.ndarray, kind: str, **extra) -> int:
+        data = np.ascontiguousarray(data, np.float32)
+        return add_accessor(add_view(data.tobytes(), None), len(data), kind, _FLOAT, **extra)
+
+    for k in kinds or []:
+        if not k.count or not k.shapes or not len(k.shapes[0][1]):
+            continue
+        label = f"{k.prefix}:{level} {k.name}" if level else f"{k.prefix}:{k.name}"
+        ids = [shape_mesh(label if i == 0 else f"{label} {k.labels[i] if i < len(k.labels) else f'lod{i}'}", *s)
+               for i, s in enumerate(k.shapes)]
+        t = np.asarray(k.translation, np.float32)
+        attrs = {
+            "TRANSLATION": instance_accessor(t, "VEC3", min=t.min(axis=0).tolist(), max=t.max(axis=0).tolist()),
+            "ROTATION": instance_accessor(k.rotation, "VEC4"),
+            "SCALE": instance_accessor(k.scale, "VEC3"),
+        }
+        if k.rows is not None:
+            for r in range(3):
+                attrs[f"_ROW{r}"] = instance_accessor(np.asarray(k.rows)[:, r, :], "VEC4")
+        extras = {"kind": k.name, "family": k.family,
+                  "lods": ids[1:], "levels": list(k.labels), "triangles": k.triangles, "count": int(k.count),
+                  "height": round(float(k.height), 3)}
+        if k.lod_distances:
+            extras["lodDistances"] = [float(d) for d in k.lod_distances]
+        nodes.append({"name": label, "mesh": ids[0],
+                      "extensions": {"EXT_mesh_gpu_instancing": {"attributes": attrs}}, "extras": extras})
+
     document = {
         "asset": {"version": "2.0", "generator": "heat3d_ext_warthunder"},
         "scene": 0,
@@ -389,6 +446,9 @@ def write_glb(
         # is what says a reader has to understand them.
         document["extensionsUsed"] = ["KHR_mesh_quantization"]
         document["extensionsRequired"] = ["KHR_mesh_quantization"]
+    if any("extensions" in n for n in nodes):
+        # Not required: a reader without it still shows each kind's finest shape once, at the origin.
+        document["extensionsUsed"] = document.get("extensionsUsed", []) + ["EXT_mesh_gpu_instancing"]
     if images:
         document["images"] = images
         document["textures"] = textures

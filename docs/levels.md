@@ -42,8 +42,9 @@ The levels you write stay on your machine: never publish them (see
 | `extract <levels...>` / `--all` | the levels named (as `list` prints them; wildcards allowed), or every level |
 | `-o`, `--out` | output folder; each level goes in `<out>/<level>/` |
 | `--game FOLDER` | the War Thunder folder (default: found through Steam or the launcher; also `HEAT3D_WT_GAME`) |
-| `--detail low/medium/high` | ground sampling, ground colour and object budget over the tank map (default `medium`) |
-| `--max-object-triangles N` | the object budget (default: the detail's) |
+| `--detail low/medium/high` | ground sampling, ground colour and the finest object LOD kept over the tank map (default `high`: the game's own) |
+| `--objects-mode instanced/baked` | `instanced` (default): each object type once in its whole LOD chain, every placement an instance; `baked`: one LOD per type within a budget, melted into textured parts (as before 0.12) |
+| `--max-object-triangles N` | the baked objects' budget (default: the detail's) |
 | `--max-grid N` | heightmap samples a side, per part (default 1024) |
 | `--no-objects` | leave out buildings, trees and other placed objects |
 | `--no-generated` | leave out the objects the land classes generate (forests, towns) |
@@ -72,9 +73,11 @@ The install is found through Steam or the launcher's default folders;
 | `ground:<level> outside the map` | ground the image does not cover, untextured |
 | `water:<level>` | one flat rectangle at the level's `water_level` over all the terrain: the game draws water as one plane, and low ground under it is sea, lake or river bed |
 | `water:<level> rivers` | on levels with a water heightmap (`WHM`), the sloping water surface over the cells it covers |
-| `structure:<level> buildings` | every placed object that is not a plant: houses, ruins, walls, fences, bridges, rails, rocks, props. The fixed ones (`RIGz`) and, over the tank map, those the land classes generate (town blocks, stones). Each is drawn by its render mesh (walls, roofs, window openings, beams), at the LOD the triangle budget allows, coloured per material by the average of its diffuse texture |
-| `structure:<level> trees` | trees and bushes, fixed and generated (forests, hedgerows): their render mesh where the budget allows, otherwise a trunk and a crown (a cone for conifers) in the tree's own leaf colour, over the tree's real size |
-| `structure:<level> buildings <texture>`, `structure:<level> trees <texture>` (0.9.0) | the same objects' surfaces that one colour map stands for, one part per image: drawn with the image through the mesh's texture coordinates (`TEXCOORD_0`; floats and a repeating sampler where they tile). Leaves, fences and nets cut out by alpha (`alphaMode` MASK, PNG; ` cut` at the end of the part's name), the rest JPEG; images at most 512 pixels a side. What stays in the coloured parts above: glass, decals, room interiors, crowns and collision shapes, and surfaces whose texture coordinates are not read |
+| `props:<level> <object>` (0.12.0, default) | one object type (houses, ruins, walls, fences, bridges, rails, rocks, props): the fixed ones (`RIGz`) and, over the tank map, those the land classes generate, as one `EXT_mesh_gpu_instancing` node. Its mesh is the game's finest LOD (LOD0 at `high`), `extras.lods` the coarser LODs, `extras.lodDistances` the distance in metres up to which the game draws each LOD but the last (its own LOD ranges), so the viewer draws every placement at the LOD the game would at that distance and Level detail: Full shows LOD0 everywhere. Each placement's translation, rotation and size; `_ROW0`..`_ROW2` (exact affine rows) where a placement is stretched along the world's axes. A type the game also places mirrored gets a second node, `props:<level> <object> mirrored`. Vertex colours from each material's image under the vertex (the image averaged to 32 texels a side; cut-outs keep the material's colour) |
+| `plants:<level> <object>` (0.12.0, default) | trees and bushes in the same way, their crown glyph (a trunk and a crown over the tree's real size) after their last mesh LOD, where the game shows an impostor |
+| `structure:<level> buildings` (`--objects-mode baked`) | every placed object that is not a plant: houses, ruins, walls, fences, bridges, rails, rocks, props. The fixed ones (`RIGz`) and, over the tank map, those the land classes generate (town blocks, stones). Each is drawn by its render mesh (walls, roofs, window openings, beams), at the LOD the triangle budget allows, coloured per material by the average of its diffuse texture |
+| `structure:<level> trees` (`--objects-mode baked`) | trees and bushes, fixed and generated (forests, hedgerows): their render mesh where the budget allows, otherwise a trunk and a crown (a cone for conifers) in the tree's own leaf colour, over the tree's real size |
+| `structure:<level> buildings <texture>`, `structure:<level> trees <texture>` (0.9.0, `--objects-mode baked`) | the same objects' surfaces that one colour map stands for, one part per image: drawn with the image through the mesh's texture coordinates (`TEXCOORD_0`; floats and a repeating sampler where they tile). Leaves, fences and nets cut out by alpha (`alphaMode` MASK, PNG; ` cut` at the end of the part's name), the rest JPEG; images at most 512 pixels a side. What stays in the coloured parts above: glass, decals, room interiors, crowns and collision shapes, and surfaces whose texture coordinates are not read |
 
 Objects without a render mesh fall back to their collision shape; trees
 without one to the crown. Vertex colours (`COLOR_0`) hold sRGB-encoded values,
@@ -88,20 +91,22 @@ mirror it, so a replay and the level of its map land on top of each other with
 no placement step. The JSON gives each tactical map's rectangle in game metres
 and its corners in the glb's space, for loading the PNG as a map image.
 
-**Detail.** `--detail low|medium|high` (default medium) sets, over the tank map:
+**Detail.** `--detail low|medium|high` (default high since 0.12.0) sets, over the tank map:
 
-| | middle of the tank map | rest of the tank map | ground colour | object budget | most triangles per object | generated plants kept |
+| | middle of the tank map | rest of the tank map | ground colour | finest object LOD kept (instanced) | baked: object budget, most triangles per object | generated plants kept |
 |---|---|---|---|---|---|---|
-| low | every 4th sample | every 8th | 4 m a pixel | 1.2 M | 1,500 | trees 35 %, bushes 20 % |
-| medium | every 2nd | every 4th | 2 m | 3.5 M | 4,000 | trees 70 %, bushes 50 % |
-| high | every sample (2 m on most ground maps) | every 2nd | 1 m (at most 4096 pixels a side) | 4.5 M | 12,000 | all |
+| low | every 4th sample | every 8th | 4 m a pixel | the finest with at most 1,500 triangles | 1.2 M, 1,500 | trees 35 %, bushes 20 % |
+| medium | every 2nd | every 4th | 2 m | the finest with at most 12,000 | 3.5 M, 4,000 | trees 70 %, bushes 50 % |
+| high | every sample (2 m on most ground maps) | every 2nd | 1 m (at most 4096 pixels a side) | the game's LOD0 | 4.5 M, 12,000 | all |
 
 The two tank-map rings are held to 0.3 M (low), 1 M (medium) and 3.7 M (high)
 triangles: on the maps whose heightmap is finer than 2 m, the steps double
 (the outer ring first) until they fit, so those come out at about 2 m too.
 
-A ground map at `high` comes out at about 8 million triangles (3.5 M of ground,
-4.5 M of objects) and 250 MB; at `medium` at about 4.5 M. The objects' LODs are
+Instanced objects (the default) need no budget: each type is stored once per LOD and the viewer chooses the LOD
+per placement by distance (Automatic: the game's distances, stretched or shrunk to hold the frame rate; Full: the
+finest everywhere; Simplified: the coarsest). With `--objects-mode baked`, a ground map at `high` comes out at
+about 8 million triangles (3.5 M of ground, 4.5 M of objects) and 250 MB; at `medium` at about 4.5 M. The baked objects' LODs are
 the ones the game itself would draw from one viewing distance, the shortest
 whose total fits the budget: small props drop to coarse LODs first and large
 buildings last, by the ranges their makers gave each LOD (the JSON's
@@ -117,8 +122,9 @@ leaves objects out, `--no-generated` the generated ones, `--no-terrain-colour`
 textures the ground with the tactical map, `--no-texture` leaves it untextured.
 
 The JSON's `parts.objects` lists instances (fixed and generated, by kind and
-land class), how many were drawn at which LOD (`drawnAs`), the triangles, the
-LOD distance and the seconds; `parts.heightmap.rings` each ground ring's step
+land class) and the seconds; instanced: the kinds, the triangles all placements cost at the finest and at the
+coarsest LODs (`trianglesFinest`, `trianglesCoarsest`), how many kinds keep which LOD (`levelsKept`) and the
+mirrored placements; baked: how many were drawn at which LOD (`drawnAs`), the triangles and the LOD distance; `parts.heightmap.rings` each ground ring's step
 and triangles; `parts.terrainColour` the land classes and their colours, roads
 and ground decals; `trianglesTotal`, `glbBytes` and `secondsBy` the totals.
 
