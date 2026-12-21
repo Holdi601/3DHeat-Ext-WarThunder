@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.0
+
+- Explosions are written once: a server's replay holds nearly every other one twice, the same message one after the
+  other (45 of 100 rows over 43 battles). `selfCheck.packets` counts them as `explosions sent twice`.
+- New column `effect` on `explosion` rows says what burst: `autocannon` (a 12.7 to 40 mm round, more than half of
+  them), `shell`, `heat`, `artillery`, `artillery_ranging` (the battery's four smoke shells), empty where the game's
+  effect number is not known; `flak` on `flak` rows. `calibre` is filled too where one unit stood on the shell's line
+  and only one calibre of its guns bursts that way (`selfCheck.bursts` counts them). 3DHeat draws each burst as big as
+  what burst; battles converted before are drawn by their effect numbers, without converting them again.
+
 ## 0.9.1
 
 - Client replays name the rail wagons and trams a level places: such a replay gives each of them its own

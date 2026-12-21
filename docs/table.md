@@ -7,7 +7,7 @@ nav_order: 6
 
 ![The table of a synthetic replay, summarised](assets/img/table.svg)
 
-One row per sample or event, 155 columns ([Column list](columns.md), generated from the code); in the footer, under `heat3d`, the viewer's
+One row per sample or event, 156 columns ([Column list](columns.md), generated from the code); in the footer, under `heat3d`, the viewer's
 reading instructions, so the viewer needs no form filled in.
 
 | Column | What |
@@ -41,6 +41,7 @@ reading instructions, so the viewer needs no form filled in.
 | `hitOutcome`, `hitFlags` | a `shot`'s outcome on a ground unit: `kill`, `critical`, `penetration` or `nonpenetration` (bounced or stopped: the replay does not tell a ricochet apart), from the bits the server sends with the hit (`hitFlags`, raw); empty where none is sent (aircraft, ships). See [Hit outcomes](hits.md#hit-outcomes) |
 | `hitShell` | a `shot`'s shell signature: four bytes of the hit message (raw hex); one signature can stand for different shells (120 and 125 mm APFSDS share one), so it is kept raw, not read as a calibre |
 | `ammoType`, `ammoName`, `ammoSlot`, `calibre` | a `shot`'s ammunition: its type (`APFSDS`, `APDS`, `HE`, `HEAT-FS`, `HESH`, `ATGM`...) and id (`125mm_3bm46`) where it is known, else `explosive` (the hit burst) or `kinetic`; the gun's `weapon/slot` from its reloads; the calibre in mm from the install's weapon files. See [Ammunition](hits.md#ammunition) |
+| `effect` | on `explosion` and `flak` rows, what burst: `autocannon` (a 12.7 to 40 mm round), `shell` (high explosive), `heat` (a shaped charge), `artillery` (a battery's shell), `artillery_ranging` (one of the four smoke shells five seconds apart that open a battery's fire), `flak`; empty where the game's effect number (`type`) is not known. The game does not name its numbers: they were told by following each burst's direction back to the unit on that line and its guns, over 43 battles; a round falling steeply is a battery's. `calibre` (mm) stands beside it where exactly one calibre of that unit's guns can burst that way |
 | `ammoSource`, `ammoConfidence`, `ammoSpeedError` | where a `shot`'s ammunition is known from (`recorded`: its kill names it; `slot`; `speed`; `slot-speed`; `candidate`; `speed-calibre`; `calibre` / `default`), how sure that is (0-1), and how far its recorded speed lies from the shell's expected one (observed / expected - 1). See [Ammunition](hits.md#ammunition) |
 | `hitKey` | a hit's key, `shooter:kind:number`: on `shot` and `after_hit` rows. See [Hit keys](hits.md#hit-keys) |
 | `hitPartName`, `hitPartNumber` | the part a `shot` struck, by the game's part list (`hitPart`'s number, read as the replay's game version numbers it), and its place in your install's list. See [Damaged parts](hits.md#damaged-parts) |

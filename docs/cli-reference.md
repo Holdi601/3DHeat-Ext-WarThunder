@@ -93,7 +93,8 @@ options:
   --no-generated        leave out the objects the land classes generate (forests,
                         towns)
   --no-terrain-colour   texture the ground with the tactical map, not the land classes
-  --no-texture          do not texture the ground with the tactical map
+  --no-texture          no images: the ground without the tactical map, objects in
+                        their colours only
   --skip-existing       leave levels whose .glb exists
 ```
 

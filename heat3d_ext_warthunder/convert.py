@@ -286,6 +286,7 @@ COLUMNS = [
     ("roundEndReason", "str"),
     ("mapSide", "i16"),
     ("mapSideFrom", "str"),
+    ("effect", "str"),
 ]
 
 
@@ -527,6 +528,7 @@ def read(paths: list[Path], game: str | Path | None = None, level_heights_: bool
     frames: list[tuple[float, list[Sample]]] = []
     shells: dict[int, list[tuple]] = defaultdict(list)
     problems, seen = r.problems, r.packets
+    last_burst: tuple[int, int, bytes] | None = None
     ground = wrpl.GroundReader(int(header.get("version") or 0))
     unzstd = _decompress()
     if header.get("settingsSize"):
@@ -629,6 +631,12 @@ def read(paths: list[Path], game: str | Path | None = None, level_heights_: bool
                         reader, where = _MORE[m]
                         name = where
                         seen[where] += 1
+                        # A server's stream holds nearly every other burst twice, the same bytes one after the other.
+                        if m in (wrpl.EXPLOSION, wrpl.FLAK):
+                            if last_burst == (m, pk.ms, pk.payload):
+                                seen[f"{where} sent twice"] += 1
+                                continue
+                            last_burst = (m, pk.ms, pk.payload)
                         v = reader(pk.payload)
                         if v is not None:
                             getattr(r, where).append({"t": round(t, 3), **v})
@@ -2174,12 +2182,111 @@ def _who(r: Replay, by_uid: dict[int, list[Life]], uid: Any, pid: Any, t: float)
     return _uid_label(uid)
 
 
+#: A burst whose shell came down steeper than this (its direction's height) is an artillery battery's.
+_STEEP = -0.55
+
+
+def burst_effect(kind: str, down: float | None) -> str:
+    """
+    What burst (column `effect`), from an explosion's effect number (`type`, four bytes, the lowest first) and how
+    its shell came down (its direction's height): `autocannon` a 12.7 to 40 mm round, `shell` a high-explosive shell,
+    `heat` a shaped charge, `artillery` a battery's shell, `artillery_ranging` one of the four smoke shells five
+    seconds apart that open its fire; '' a number not known.
+
+    The game numbers its effects anew now and then (by one from one version to the next): measured on 43 battles of
+    November and December 2026 by following each burst's direction back to the unit that stood on that line and the
+    guns that unit has (see docs/table.md).
+    """
+    try:
+        n = int.from_bytes(bytes.fromhex(kind), "little")
+    except ValueError:
+        return ""
+    steep = down is not None and down < _STEEP
+    if 550 <= n <= 552:
+        return "autocannon"
+    if 395 <= n <= 397:
+        return "artillery" if steep else "autocannon"
+    if n == 8:
+        return "artillery_ranging" if steep else "autocannon"
+    if n == 9:
+        return "shell"
+    return "heat" if 813 <= n <= 816 else ""
+
+
+#: How far off a shell's line (radians) the unit that fired it may stand.
+_LINE = 0.02
+
+
+def burst_calibres(data: list[dict[str, Any]], arms: "arsenal.Arsenal | None") -> dict[str, int]:
+    """
+    The calibre of what burst (`calibre` on `explosion` rows): the unit that stood on the shell's line when it was
+    fired, where only one calibre of its guns can burst that way. No unit on the line, or more calibres: left empty.
+    """
+    import numpy as np
+
+    done = {"bursts": 0, "onALine": 0, "calibre": 0}
+    bursts = [x for x in data if x.get("event") == "explosion" and x.get("effect") in ("autocannon", "shell", "heat")
+              and x.get("dirX") is not None]
+    done["bursts"] = len(bursts)
+    if not bursts or not arms:
+        return done
+    lives: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for x in data:
+        if x.get("event") == "position" and x.get("Vehicle") and x.get("life"):
+            lives[str(x["life"])].append(x)
+    tracks = [(np.array([x["time"] for x in v], float), np.array([[x["x"], x["y"], x["z"]] for x in v], float),
+               str(v[0]["Vehicle"])) for v in lives.values() if len(v) > 1]
+
+    def calibres(vehicle: str, effect: str) -> set[float]:
+        out = set()
+        for g in arms.guns(vehicle):
+            if g.kind != "gun":
+                continue
+            for kind, mm in g.shells.values():
+                mm = mm or g.calibre
+                heat = "heat" in kind.lower()
+                if mm and kind in arsenal.EXPLOSIVE and heat == (effect == "heat") and (mm <= 40) == (effect == "autocannon"):
+                    out.add(mm)
+        return out
+
+    known: dict[tuple[str, str], set[float]] = {}
+    for b in bursts:
+        p = np.array([b["x"], b["y"], b["z"]], float)
+        way = np.array([b["dirX"], b["dirY"], b["dirZ"]], float)
+        t = b["time"] - 0.3  # the shell's flight, about
+        best, vehicle = _LINE, ""
+        for times, at, name in tracks:
+            if times[0] - 1 > t or times[-1] + 3 < t:
+                continue
+            i = min(max(int(np.searchsorted(times, t)), 1), len(times) - 1)
+            f = min(1.0, max(0.0, (t - times[i - 1]) / max(1e-6, times[i] - times[i - 1])))
+            q = at[i - 1] + (at[i] - at[i - 1]) * f
+            q[1] += 1.5
+            line = p - q
+            far = float(np.linalg.norm(line))
+            if far < 4:
+                continue
+            off = math.acos(max(-1.0, min(1.0, float(line @ way) / far)))
+            if off < best:
+                best, vehicle = off, name
+        if not vehicle:
+            continue
+        done["onALine"] += 1
+        key = (vehicle, b["effect"])
+        if key not in known:
+            known[key] = calibres(*key)
+        if len(known[key]) == 1:
+            b["calibre"] = next(iter(known[key]))
+            done["calibre"] += 1
+    return done
+
+
 def _effects(r: Replay) -> list[dict[str, Any]]:
     """
     Explosions (0xD08E) and flak bursts (0xD01F) as rows of their own, event
     `explosion` / `flak`, at their position, kind `effect`, no track (each is a
     moment, not a thing that moves); an explosion's direction where it has one.
-    `type` is the message's kind field (hex), which is not named.
+    `type` is the message's kind field (hex); `effect` what burst (`burst_effect`).
     """
     out = []
     for event, items in (("explosion", r.explosions), ("flak", r.flak)):
@@ -2191,6 +2298,7 @@ def _effects(r: Replay) -> list[dict[str, Any]]:
             n = math.sqrt(sum(c * c for c in d)) if d else 0.0
             if n > 0.5:
                 row.update(dirX=d[0] / n, dirY=d[1] / n, dirZ=d[2] / n)
+            row["effect"] = "flak" if event == "flak" else burst_effect(e.get("kind", ""), row.get("dirY"))
             out.append(row)
     return out
 
@@ -4636,7 +4744,7 @@ def summary(r: Replay, all_lives: list[Life], table_rows: list[dict[str, Any]], 
             "moved": "how far the smoother moved the sample (m); xRaw/yRaw/zRaw and headingRaw/pitchRaw/rollRaw "
                      "are the replay's own values (roll in the table's sign); selfCheck.deadReckoning",
             "explosion": "rows of explosions (0xD08E) and flak bursts (event flak) at their position, kind 'effect', "
-                         "no track",
+                         "no track; what burst in effect, its calibre where one gun on the shell's line fits",
             "kind": "aircraft, helicopter, tank, apc, spaa, truck, ship, boat, structure; weapons missile, rocket, bomb, "
                     "torpedo, payload, jettisoned",
             "type": "the game's own type where the results name it (fighter, destroyer, gun_boat), else the kind",
@@ -5101,6 +5209,7 @@ def convert(paths: list[Path], out: Path, game: str | None = None, smoothing: bo
     cam, more["camera"] = camera_rows(r, all_lives)
     views, more["unitCameras"] = unit_views(msgs)
     data = rows(r, all_lives, all_weapons, rpm, extra + fires + cam, views, parts)
+    more["bursts"] = burst_calibres(data, arms_install)
     board = scoreboard(r)
     result = battle_result(r, roster, board)
     eco = economy.Economy.from_game(game, arms_install)
