@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0
 
 - Instanced trees, bushes and objects are drawn in their own pictures: every mesh level of a kind carries its
   materials' textures (one glTF primitive per picture, leaves and other cut-outs as alpha masks drawn from both
