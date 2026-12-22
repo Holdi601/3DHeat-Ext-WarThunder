@@ -1,17 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.13.0
 
 - Textures shrunk from their mip levels keep their colour where alpha is 0 or low: each channel is resized on
   its own (Pillow weights an RGBA picture's colour by its alpha, which darkened textures that keep gloss or a
   mask there).
-
-## 0.13.0
-
 - Instanced trees, bushes and objects are drawn in their own pictures: every mesh level of a kind carries its
   materials' textures (one glTF primitive per picture, leaves and other cut-outs as alpha masks drawn from both
   sides, tiling pictures with a repeating sampler), not only the colour under each vertex. Close up a tree is its
   bark and leaf cards instead of a grey shape. Pictures the baked buildings use are written once and shared.
+- Levels and content made before 0.13.0 count as outdated, so the program's extract makes them again.
 
 ## 0.12.0
 

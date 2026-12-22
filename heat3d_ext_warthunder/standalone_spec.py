@@ -187,7 +187,8 @@ SPEC = Spec(
         key="warthunder", label="War Thunder", find=_find, subdir="warthunder", build=_build,
         maps=_maps, extract=_extract,
         existing_outputs=_existing,
-        output_version="0.2.0",
+        # 0.13.0: instanced kinds in their own pictures (textured trees and objects)
+        output_version="0.13.0",
         platforms=("windows-x64", "linux-x64", "macos-arm64"),
         **{k: v for k, v in _CONTENT_HOOKS.items() if k in GameSpec.__dataclass_fields__},
     )],
