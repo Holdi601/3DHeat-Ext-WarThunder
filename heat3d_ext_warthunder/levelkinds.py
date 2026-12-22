@@ -33,7 +33,9 @@ class Kind:
     name: str
     prefix: str  # "props" or "plants"
     family: str  # "buildings" or "trees"
-    shapes: list  # [(verts float32 (k, 3), faces uint32 (m, 3), colours float32 (k, 3) sRGB-encoded)], finest first
+    #: [(verts float32 (k, 3), faces uint32 (m, 3), colours float32 (k, 3) sRGB-encoded[, textures])], finest first;
+    #: a textured shape's fourth item {"uv": (k, 2), "prims": [(first face, faces, image or None, cut-off, tiles)]}
+    shapes: list
     labels: list  # what each shape is: "lod0", "lod1", ..., "glyph", "collision"
     lod_distances: list | None  # the distance up to which each shape but the last is drawn
     translation: np.ndarray  # (n, 3) float32, glb frame
@@ -141,9 +143,9 @@ def make_kinds(name: str, prefix: str, family: str, m: np.ndarray, shapes: list,
         aa = a[sel] * G[None, None, :] if flip else a[sel]
         q, s, exact = nearest_trs(aa)
         ks = []
-        for v, f, c in shapes:
-            sv, sf = shape_frame(v, f, flip)
-            ks.append((sv, sf, np.asarray(c, np.float32)))
+        for v, f, c, *tex in shapes:
+            sv, sf = shape_frame(v, f, flip)  # triangles keep their order, so a textured shape's runs still hold
+            ks.append((sv, sf, np.asarray(c, np.float32), *tex))
         tt = t[sel]
         rows = None if exact.all() else np.concatenate([aa, tt[:, :, None]], 2).astype(np.float32)
         top = float(np.max(ks[0][0].astype(np.float64) @ aa[:, 1, :].T)) if len(ks[0][0]) else 0.0

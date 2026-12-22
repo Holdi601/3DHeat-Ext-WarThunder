@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Instanced trees, bushes and objects are drawn in their own pictures: every mesh level of a kind carries its
+  materials' textures (one glTF primitive per picture, leaves and other cut-outs as alpha masks drawn from both
+  sides, tiling pictures with a repeating sampler), not only the colour under each vertex. Close up a tree is its
+  bark and leaf cards instead of a grey shape. Pictures the baked buildings use are written once and shared.
+
 ## 0.12.0
 
 - Levels keep the game's own detail for placed objects (`--objects-mode instanced`; by default, `mixed`, for trees

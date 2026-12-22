@@ -379,7 +379,27 @@ def write_glb(
 
     plain = None
 
-    def shape_mesh(label: str, verts: np.ndarray, faces: np.ndarray, cols: np.ndarray) -> int:
+    kind_repeat = False
+
+    def image_texture(img: np.ndarray, cutoff, tiles: bool) -> int:
+        """The texture of an image (written once, shared with the parts that use it) and its sampler."""
+        nonlocal kind_repeat
+        if id(img) not in image_index:
+            masked = cutoff is not None and img.shape[2] == 4
+            images.append({"bufferView": add_view(_png(img), None), "mimeType": "image/png"} if masked
+                          else {"bufferView": add_view(_jpeg(img[:, :, :3]), None), "mimeType": "image/jpeg"})
+            image_index[id(img)] = len(images) - 1
+        key = (id(img), bool(tiles))
+        if key not in image_of:
+            textures.append({"source": image_index[id(img)], "sampler": 1 if tiles else 0})
+            image_of[key] = len(textures) - 1
+        kind_repeat |= bool(tiles)
+        return image_of[key]
+
+    def shape_mesh(label: str, verts: np.ndarray, faces: np.ndarray, cols: np.ndarray, tex: dict | None = None) -> int:
+        """A kind's shape as a mesh: one primitive in vertex colours, or with `tex` one primitive per image run
+        (`levelkinds.Kind.shapes`), each with its texture (cut-outs masked, both sides) and the colours kept for a
+        reader without textures."""
         nonlocal plain
         if plain is None:
             materials.append({"name": "instanced", "pbrMetallicRoughness": {
@@ -388,19 +408,45 @@ def write_glb(
         verts = np.ascontiguousarray(verts, np.float32)
         faces = np.ascontiguousarray(faces, np.uint32)
         nrm = compute_normals(verts.astype(np.float64), faces.astype(np.int64))
-        attrs = {
-            "POSITION": add_accessor(add_view(verts.tobytes(), _ARRAY_BUFFER), len(verts), "VEC3", _FLOAT,
-                                     min=verts.min(axis=0).tolist(), max=verts.max(axis=0).tolist()),
-            "NORMAL": (add_accessor(add_view(_normals_bytes(nrm), _ARRAY_BUFFER, stride=4), len(verts), "VEC3",
-                                    _BYTE, normalized=True) if quantize
-                       else add_accessor(add_view(nrm.tobytes(), _ARRAY_BUFFER), len(verts), "VEC3", _FLOAT)),
-            "COLOR_0": add_accessor(add_view(_colours_bytes(np.asarray(cols, np.float32)), _ARRAY_BUFFER, stride=4),
-                                    len(verts), "VEC3", _UNSIGNED_BYTE, normalized=True),
-        }
-        short = len(verts) <= 65535
-        idx = add_accessor(add_view(faces.astype("<u2" if short else "<u4").tobytes(), _ELEMENT_ARRAY_BUFFER),
-                           int(faces.size), "SCALAR", _UNSIGNED_SHORT if short else _UNSIGNED_INT)
-        meshes.append({"name": label, "primitives": [{"attributes": attrs, "indices": idx, "material": plain}]})
+        cols = np.asarray(cols, np.float32)
+        runs = tex["prims"] if tex else [(0, len(faces), None, None, False)]
+        uv_all = np.asarray(tex["uv"], np.float32) if tex else None
+        prims = []
+        for f0, nf, img, cutoff, tiles in runs:
+            if not nf:
+                continue
+            sub = faces[f0: f0 + nf]
+            # Each run its own vertices: a reader expands every primitive's accessors whole.
+            used, local = (np.unique(sub, return_inverse=True) if len(runs) > 1
+                           else (np.arange(len(verts)), sub.ravel()))
+            local = local.reshape(-1, 3)
+            pv = verts[used]
+            attrs = {
+                "POSITION": add_accessor(add_view(pv.tobytes(), _ARRAY_BUFFER), len(pv), "VEC3", _FLOAT,
+                                         min=pv.min(axis=0).tolist(), max=pv.max(axis=0).tolist()),
+                "NORMAL": (add_accessor(add_view(_normals_bytes(nrm[used]), _ARRAY_BUFFER, stride=4), len(pv), "VEC3",
+                                        _BYTE, normalized=True) if quantize
+                           else add_accessor(add_view(np.ascontiguousarray(nrm[used]).tobytes(), _ARRAY_BUFFER),
+                                             len(pv), "VEC3", _FLOAT)),
+                "COLOR_0": add_accessor(add_view(_colours_bytes(cols[used]), _ARRAY_BUFFER, stride=4),
+                                        len(pv), "VEC3", _UNSIGNED_BYTE, normalized=True),
+            }
+            short = len(pv) <= 65535
+            idx = add_accessor(add_view(local.astype("<u2" if short else "<u4").tobytes(), _ELEMENT_ARRAY_BUFFER),
+                               int(local.size), "SCALAR", _UNSIGNED_SHORT if short else _UNSIGNED_INT)
+            if img is None:
+                prims.append({"attributes": attrs, "indices": idx, "material": plain})
+                continue
+            uv = np.ascontiguousarray(uv_all[used], np.float32)
+            attrs["TEXCOORD_0"] = add_accessor(add_view(uv.tobytes(), _ARRAY_BUFFER), len(uv), "VEC2", _FLOAT)
+            material = {"name": f"{label} {len(prims)}", "pbrMetallicRoughness": {
+                "baseColorTexture": {"index": image_texture(img, cutoff, tiles)},
+                "metallicFactor": 0.0, "roughnessFactor": 1.0}}
+            if cutoff is not None and img.shape[2] == 4:
+                material.update(alphaMode="MASK", alphaCutoff=float(cutoff), doubleSided=True)
+            materials.append(material)
+            prims.append({"attributes": attrs, "indices": idx, "material": len(materials) - 1})
+        meshes.append({"name": label, "primitives": prims})
         return len(meshes) - 1
 
     def instance_accessor(data: np.ndarray, kind: str, **extra) -> int:
@@ -462,7 +508,7 @@ def write_glb(
                 "wrapT": _REPEAT if repeat else _CLAMP_TO_EDGE,
             }
         ]
-        if any(p.repeat for p in checked if p.texture is not None):
+        if kind_repeat or any(p.repeat for p in checked if p.texture is not None):
             document["samplers"].append(
                 {"magFilter": _LINEAR, "minFilter": _LINEAR_MIPMAP_LINEAR, "wrapS": _REPEAT, "wrapT": _REPEAT}
             )

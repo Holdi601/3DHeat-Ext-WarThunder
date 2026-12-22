@@ -575,8 +575,53 @@ def _type_shape(ri, t: "_Type", opt: int, textures: bool, small: dict):
     look = ri.look(t.name, opt, textured=textures)
     if look is None or not len(look.faces):
         return None
-    cols = _texture_colours(ri, look, t.name, small) if textures else look.colours
-    return look.verts, look.faces, cols
+    if not textures:
+        return look.verts, look.faces, look.colours
+    cols = _texture_colours(ri, look, t.name, small)
+    tex = _shape_textures(ri, look, t.name)
+    if tex is None:
+        return look.verts, look.faces, cols
+    faces, uv, prims = tex
+    return look.verts, faces, cols, {"uv": uv, "prims": prims}
+
+
+def _shape_textures(ri, look, name: str):
+    """A shape's triangles by material with each material's image, so the viewer draws the object in its own
+    pictures (leaves cut out by their alpha) and not only in the colours under its vertices: the triangles
+    reordered, one run per image (those without one last), every vertex's texture coordinates (0 where it has
+    none) and the runs [(first triangle, triangles, image, alpha cut-off or None, tiles)]. None when no material
+    of the shape has an image."""
+    if look.plans is None or look.uvs is None or look.mats is None:
+        return None
+    mats = ri.desc.materials(name)
+    runs: list = []
+    plain = np.ones(len(look.faces), bool)
+    for k in np.unique(look.mats):
+        k = int(k)
+        plan = look.plans[k] if k < len(look.plans) else None
+        if plan is None or k >= len(mats):
+            continue
+        img = ri.object_image(plan, mats[k])
+        if img is None or img.ndim != 3 or img.shape[2] not in (3, 4):
+            continue
+        sel = look.mats == k
+        uv = look.uvs[look.faces[sel]]
+        if not np.isfinite(uv).all():
+            continue
+        tiles = bool((uv < -0.001).any() or (uv > 1.001).any())
+        runs.append((look.faces[sel], img, plan.cutoff if img.shape[2] == 4 else None, tiles))
+        plain &= ~sel
+    if not runs:
+        return None
+    if plain.any():
+        runs.append((look.faces[plain], None, None, False))
+    faces, prims, at = [], [], 0
+    for f, img, cut, tiles in runs:
+        faces.append(f)
+        prims.append((at, len(f), img, cut, tiles))
+        at += len(f)
+    uv = np.nan_to_num(np.asarray(look.uvs, np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+    return np.concatenate(faces), uv, prims
 
 
 def _add_instanced(geo, ri, types: list, name: str, record: dict, log, detail: dict, textures: bool, rg, generated,
@@ -602,8 +647,8 @@ def _add_instanced(geo, ri, types: list, name: str, record: dict, log, detail: d
                 if ds and i < len(dists):
                     ds[-1] = dists[i]  # the finer shape before it is drawn out to where this one would have ended
                 continue
-            v, f, c = s
-            shapes.append((v, f, _srgb(c)))
+            v, f, c = s[:3]
+            shapes.append((v, f, _srgb(c), *s[3:]))
             labels.append("glyph" if opt == _GLYPH else "collision" if opt == _SHAPE else f"lod{opt}")
             if i < len(dists):
                 ds.append(dists[i])
@@ -639,7 +684,8 @@ def _add_instanced(geo, ri, types: list, name: str, record: dict, log, detail: d
         "seconds": {"generate": round(t_gen, 1), "total": round(time.time() - t0, 1)},
         "note": "each object type once in its LOD chain (EXT_mesh_gpu_instancing nodes props:/plants:, extras.lods "
                 "coarser shapes, extras.lodDistances the game's LOD ranges in metres), every placement an instance; "
-                "vertex colours from each material's texture under the vertex (cut-outs: the material's colour); "
+                "each material's own picture (glTF baseColorTexture, cut-out leaves masked by their alpha), and "
+                "vertex colours from the picture under the vertex for readers without textures; "
                 "trees end in a crown glyph where the game shows an impostor; without a render mesh an object is its "
                 "collision shape, a tree its glyph.",
     }

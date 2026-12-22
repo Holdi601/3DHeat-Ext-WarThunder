@@ -259,3 +259,64 @@ def test_mixed_by_default_trees_instanced_buildings_melted(tmp_path):
     doc, _ = _doc(tmp_path / "out" / "lvl.glb")
     inst = [n["name"] for n in doc["nodes"] if "extensions" in n]
     assert inst == ["plants:lvl pine_tree"]
+
+
+def test_kinds_are_drawn_in_their_own_pictures(tmp_path):
+    img = np.zeros((64, 64, 3), np.uint8)
+    img[:, :32] = (200, 30, 30)
+    img[:, 32:] = (30, 30, 200)
+    root = _level(tmp_path, [("hut", 0, [np.c_[np.eye(3), [20.0, 0.0, 20.0]]]), ("pine_tree", 1, [(10.0, 0.0, 50.0, 1.5)])],
+                  uv=True, image=img)
+    lv.build(lv.Game(root), root / "levels" / "lvl.bin", tmp_path / "out", log=lambda s: None, objects_mode="instanced")
+    doc, body = _doc(tmp_path / "out" / "lvl.glb")
+    nodes = {n["name"]: n for n in doc["nodes"] if "extensions" in n}
+    for name in ("props:lvl hut", "plants:lvl pine_tree"):
+        node = nodes[name]
+        # Every mesh level of the chain textured; the tree's crown glyph after it stays in colours.
+        mesh_levels = [lab for lab in node["extras"]["levels"] if lab.startswith("lod")]
+        meshes = [node["mesh"], *node["extras"]["lods"]][: len(mesh_levels)]
+        for m in meshes:
+            prim = doc["meshes"][m]["primitives"][0]
+            assert {"POSITION", "NORMAL", "COLOR_0", "TEXCOORD_0"} <= set(prim["attributes"])
+            mat = doc["materials"][prim["material"]]
+            tex = doc["textures"][mat["pbrMetallicRoughness"]["baseColorTexture"]["index"]]
+            assert doc["images"][tex["source"]]["mimeType"] == "image/jpeg"
+            uv = _accessor(doc, body, prim["attributes"]["TEXCOORD_0"])
+            assert len(uv) == doc["accessors"][prim["attributes"]["POSITION"]]["count"] and np.isfinite(uv).all()
+    glyph = doc["meshes"][nodes["plants:lvl pine_tree"]["extras"]["lods"][-1]]["primitives"][0]
+    assert "TEXCOORD_0" not in glyph["attributes"]
+    # One picture, written once for both kinds.
+    assert len(doc["images"]) == 1
+
+
+def test_a_kind_shape_writes_one_primitive_per_picture(tmp_path):
+    from heat3d_ext_warthunder.glb import write_glb
+
+    leaves = np.zeros((8, 8, 4), np.uint8)
+    leaves[..., 1] = 160
+    leaves[:4, :, 3] = 255  # top half kept, bottom half cut away
+    bark = np.full((8, 8, 3), 90, np.uint8)
+    v = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0], [0, 2, 0], [1, 2, 0], [0, 3, 0]], np.float32)
+    f = np.array([[0, 1, 2], [1, 3, 2], [2, 3, 4], [3, 5, 4], [4, 5, 6]], np.uint32)
+    uv = np.array([[0, 0], [1, 0], [0, 1], [1, 1], [0, 2], [1, 2], [0, 0]], np.float32)
+    tex = {"uv": uv, "prims": [(0, 2, leaves, 0.5, False), (2, 2, bark, None, True), (4, 1, None, None, False)]}
+    kinds, _ = make_kinds("bush", "plants", "trees", np.c_[np.eye(3), [5.0, 0.0, 5.0]][None],
+                          [(v, f, np.full((7, 3), 0.5, np.float32), tex)], ["lod0"], None)
+    write_glb(tmp_path / "k.glb", np.zeros((3, 3), np.float32), np.array([[0, 1, 2]]), kinds=kinds)
+    doc, body = _doc(tmp_path / "k.glb")
+    node = next(n for n in doc["nodes"] if n["name"] == "plants:bush")
+    prims = doc["meshes"][node["mesh"]]["primitives"]
+    assert len(prims) == 3
+    cut, wall, plain = (doc["materials"][p["material"]] for p in prims)
+    assert cut["alphaMode"] == "MASK" and cut["alphaCutoff"] == 0.5 and cut["doubleSided"]
+    assert "alphaMode" not in wall and "baseColorTexture" not in plain["pbrMetallicRoughness"]
+    assert "TEXCOORD_0" not in prims[2]["attributes"]
+    # Each run its own vertices: the leaves' card 4, the bark's 4 (two shared with the leaves), the last face 3.
+    assert [doc["accessors"][p["attributes"]["POSITION"]]["count"] for p in prims] == [4, 4, 3]
+    assert [doc["accessors"][p["indices"]]["count"] for p in prims] == [6, 6, 3]
+    # The leaves keep their alpha (PNG), the bark is a JPEG that repeats.
+    srcs = [doc["textures"][m["pbrMetallicRoughness"]["baseColorTexture"]["index"]] for m in (cut, wall)]
+    assert [doc["images"][s["source"]]["mimeType"] for s in srcs] == ["image/png", "image/jpeg"]
+    assert doc["samplers"][srcs[1]["sampler"]]["wrapS"] == 10497 and srcs[0]["sampler"] == 0
+    wall_uv = _accessor(doc, body, prims[1]["attributes"]["TEXCOORD_0"])
+    assert wall_uv[:, 1].max() == pytest.approx(2.0)
