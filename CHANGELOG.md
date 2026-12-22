@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Textures shrunk from their mip levels keep their colour where alpha is 0 or low: each channel is resized on
+  its own (Pillow weights an RGBA picture's colour by its alpha, which darkened textures that keep gloss or a
+  mask there).
+
 ## 0.13.0
 
 - Instanced trees, bushes and objects are drawn in their own pictures: every mesh level of a kind carries its

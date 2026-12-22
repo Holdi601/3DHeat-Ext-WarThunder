@@ -101,6 +101,16 @@ def test_ddsx_mips_and_reverse_order():
         assert img.shape == (4, 4, 4) and img[0, 0, 1] == 100
 
 
+def test_ddsx_shrunk_keeps_colour_where_alpha_is_zero():
+    """Alpha here is data (gloss or a mask), not opacity: Pillow alone would weight the colour by it, to black."""
+    top = np.zeros((8, 8, 4), np.uint8)
+    top[..., 0], top[..., 1], top[..., 2] = 200, 120, 40
+    blob = _ddsx(top)
+    img = terrain.decode_ddsx(blob[:32], blob[32:], max_size=2)
+    assert img.shape == (2, 2, 4) and img[..., 3].max() == 0
+    assert np.abs(img[..., :3].astype(int) - [200, 120, 40]).max() <= 1
+
+
 def test_ddsx_without_its_top_levels():
     """A texture whose top level lives in the -hq pack: the levels present are found from the size."""
     top = np.zeros((8, 8, 4), np.uint8)

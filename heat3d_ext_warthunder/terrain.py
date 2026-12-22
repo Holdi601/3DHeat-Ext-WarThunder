@@ -231,13 +231,15 @@ def decode_ddsx(header: bytes, blob: bytes, max_size: int = 0) -> np.ndarray:
 
 
 def _shrink(img: np.ndarray, max_size: int) -> np.ndarray:
-    """An RGBA image scaled down (box filter, like a mip chain) so its longest side is `max_size`."""
+    """An RGBA image scaled down (box filter, like a mip chain) so its longest side is `max_size`. Channel by
+    channel: Pillow weights an RGBA image's colour by its alpha when it resizes, so where alpha is 0 the colour came
+    out black - wrong where alpha is data (gloss, masks, layer weights)."""
     from PIL import Image
 
     h, w = img.shape[:2]
     k = max(w, h) / max_size
     size = (max(1, round(w / k)), max(1, round(h / k)))
-    return np.asarray(Image.fromarray(img, "RGBA").resize(size, Image.BOX))
+    return np.asarray(Image.merge("RGBA", [band.resize(size, Image.BOX) for band in Image.fromarray(img, "RGBA").split()]))
 
 
 # --- the install's textures --------------------------------------------------------------------------------------
