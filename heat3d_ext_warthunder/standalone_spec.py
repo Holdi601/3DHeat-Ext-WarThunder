@@ -196,7 +196,7 @@ SPEC = Spec(
     tasks=[Task(
         "replays", "Convert replays",
         [Input("src", "Folder with .wrpl replays", "folder"),
-         Input("out", "Where the matches go", "folder", default=lambda levels: str(paths.data_dir() / "matches" / "warthunder"))],
+         Input("out", "Where the matches go", "folder", default=lambda levels: str(paths.converted_dir("warthunder")))],
         lambda v, levels: ["heat3d-wt-replay", v["src"], "-o", v["out"]],
         help="each battle becomes one .3dheat file the viewer opens",
     )],
