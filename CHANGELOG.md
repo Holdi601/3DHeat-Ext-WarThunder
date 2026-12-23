@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- An extract that writes an empty or broken .glb (or any other empty file) is no longer recorded as
+  installed: the map fails with "<file>: empty or broken glTF, not installed", and the status shows such a
+  file already in the levels folder as `changed`, so the program offers to extract it again.
+
 ## 0.13.0
 
 - Textures shrunk from their mip levels keep their colour where alpha is 0 or low: each channel is resized on
