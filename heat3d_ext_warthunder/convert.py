@@ -544,7 +544,9 @@ def read(paths: list[Path], game: str | Path | None = None, level_heights_: bool
                 problems["results"] += 1
         stream = list(wrpl.packets(wrpl.packet_stream(buf, h)))
         if not r.layout:
-            flight = [p.payload for p in stream if p.type == 2][:80]
+            # Taken over the whole recording: before the first spawn the lists are empty and parse with every layout.
+            flight = [p.payload for p in stream if p.type == 2]
+            flight = flight[:: max(1, len(flight) // 80)]
             r.layout = wrpl.flight_layout(flight) if flight else ""
         for pk in stream:
             r.end_ms = max(r.end_ms, pk.ms)

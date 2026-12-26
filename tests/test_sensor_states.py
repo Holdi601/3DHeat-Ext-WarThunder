@@ -23,8 +23,8 @@ def _contact_entity(index: int, generation: int) -> int:
     return index << 10 | generation
 
 
-def _flight_with_sensors(uid: int, sensors: list[dict], targets: list[dict]) -> bytes:
-    """One 2026-layout flight entry with the given sensors and targets (see wrpl.flight_sensors), then the list's end."""
+def _flight_with_sensors(uid: int, sensors: list[dict], targets: list[dict], layout: str = "2026") -> bytes:
+    """One flight entry with the given sensors and targets (see wrpl.flight_sensors), then the list's end."""
     w = BitWriter()
     w.flag(True).uleb(uid)
     w.flag(False).flag(False).flag(False)
@@ -32,6 +32,8 @@ def _flight_with_sensors(uid: int, sensors: list[dict], targets: list[dict]) -> 
     w.raw(zigzag(0))  # no weapons
     w.f32(100.0).f32(2000.0).f32(-300.0).u32(0).u32(0).align()
     w.raw(bytes(7))
+    if layout == "2026-12":
+        w.flag(False)
     w.raw(bytes([1])).flag(False).raw(bytes([7])).flag(False).raw(bytes(2))  # one engine, running
     w.raw(bytes([len(sensors)]))
     for s in sensors:
@@ -75,6 +77,8 @@ def _flight_with_sensors(uid: int, sensors: list[dict], targets: list[dict]) -> 
             for v in (*t["direction"], 0.0, 0.0, 0.0):
                 w.f32(v)
         w.f32(t.get("time", 1.0)).bits(0, 2).flag(False).bits(0, 1).flag(False).bits(0, 1).flag(False)
+        if layout == "2026-12":
+            w.flag(False)
     w.flag(False).flag(False)  # no tails
     w.flag(True).uleb(wrpl.NO_UID)
     return w.bytes()
@@ -91,9 +95,9 @@ TARGETS = [{"id": (6, 0), "point": (4000.0, 900.0, 21000.0)}, {"id": (2, 7), "po
            {"id": (3, 7), "direction": (0.6, 0.0, 0.8)}]
 
 
-def _entry(sensors: list[dict], targets: list[dict]) -> tuple[int, bytes, int]:
+def _entry(sensors: list[dict], targets: list[dict], layout: str = "2026") -> tuple[int, bytes, int]:
     raw: list = []
-    got, err = wrpl.read_flight(_flight_with_sensors(185, sensors, targets), "2026", raw)
+    got, err = wrpl.read_flight(_flight_with_sensors(185, sensors, targets, layout), layout, raw)
     assert err is None and [g[0] for g in got] == [185]
     _, n, bits, phase = raw[0]
     return n, bits, phase
@@ -106,9 +110,10 @@ def test_sensor_contact_units_and_entities():
     assert what == "eid" and eid & 0x3FFFFF == 1614 and eid >> 22 == 3
 
 
-def test_flight_sensors_and_targets_read_whole():
-    n, bits, phase = _entry([RADAR, WARNER, OFF, POD], TARGETS)
-    fs = wrpl.flight_sensors(n, bits, "2026", phase)
+@pytest.mark.parametrize("layout", ["2026", "2026-12"])
+def test_flight_sensors_and_targets_read_whole(layout):
+    n, bits, phase = _entry([RADAR, WARNER, OFF, POD], TARGETS, layout)
+    fs = wrpl.flight_sensors(n, bits, layout, phase)
     radar, warner, off, pod = fs["sensors"]
     assert (radar["kind"], radar["slot"], radar["on"], radar["mode"], radar["modeByte"]) == (1, 0, True, 0x9850, 62)
     assert radar["since"] == pytest.approx(12.5) and radar["words"] == [100, 7, 9]
@@ -120,7 +125,7 @@ def test_flight_sensors_and_targets_read_whole():
     assert fs["targets"][0]["point"] == pytest.approx(TARGETS[0]["point"])
     assert fs["targets"][2]["direction"] == pytest.approx((0.6, 0.0, 0.8))
     # The rest of the entry still reads as before.
-    assert wrpl.flight_extras(n, bits, "2026", phase)["engineStates"] == ["running"]
+    assert wrpl.flight_extras(n, bits, layout, phase)["engineStates"] == ["running"]
     # The 2025 layout has no sensors.
     assert wrpl.flight_sensors(n, bits, "2025", phase) is None
 

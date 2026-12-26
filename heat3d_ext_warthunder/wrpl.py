@@ -673,10 +673,14 @@ def _euler(packed: int) -> tuple[float, float, float]:
 #: The flight model's entry layouts. "2026" is the one documented by WTACRP
 #: (replay version 101404, autumn 2026); "2025" is what the 2025 replays
 #: (versions around 101301) hold: no nested lists, one byte less per engine,
-#: no sensors. A file's layout is the one its packets parse with.
+#: no sensors; "2026-12" is what version 101431 (December 2026) holds: "2026"
+#: with one bit more before the engines (`pre`) and one more at the end of
+#: each target (`target`), neither of them understood. A file's layout is the
+#: one its packets parse with.
 FLIGHT_LAYOUTS = {
-    "2026": {"nested": True, "engine": 2, "sensors": True},
-    "2025": {"nested": False, "engine": 1, "sensors": False},
+    "2026": {"nested": True, "engine": 2, "sensors": True, "pre": 0, "target": 0},
+    "2025": {"nested": False, "engine": 1, "sensors": False, "pre": 0, "target": 0},
+    "2026-12": {"nested": True, "engine": 2, "sensors": True, "pre": 1, "target": 1},
 }
 
 
@@ -731,6 +735,7 @@ def read_flight(payload: bytes, layout: str = "2026", raw: list | None = None
             r.u32()
             r.align()
             r.raw(7)
+            r.bits(form["pre"])
             _engines(r, form["engine"])
             if form["sensors"] and _sensors(r):
                 r.byte()
@@ -738,7 +743,7 @@ def read_flight(payload: bytes, layout: str = "2026", raw: list | None = None
             r.skip(n * 16)
             if n:
                 r.byte()
-            _targets(r)
+            _targets(r, form["target"])
             if r.flag():
                 r.skip(32)
             if r.flag():
@@ -813,7 +818,7 @@ def _sensors(r: Bits) -> int:
     return n
 
 
-def _targets(r: Bits) -> None:
+def _targets(r: Bits, tail: int = 0) -> None:
     """The target list skipped (`read_targets` reads it)."""
     for _ in range(_count(r.bits(4), 8)):
         r.skip(16)
@@ -830,6 +835,7 @@ def _targets(r: Bits) -> None:
             r.byte()
         if r.flag():
             r.skip(32)
+        r.bits(tail)
 
 
 #: A flight entry's sensors: kind 1 a sensor that lists what it detects (radars, IRST, warning receivers), 2 an optical
@@ -853,7 +859,7 @@ def sensor_contact(v: int) -> tuple[str, int]:
 
 def flight_sensors(n: int, raw: bytes, layout: str = "2026", phase: int = 0) -> dict[str, Any] | None:
     """
-    The sensors and targets of one flight-model entry (2026 layout; None for the 2025 one, which has no sensors).
+    The sensors and targets of one flight-model entry (the 2026 layouts; None for the 2025 one, which has no sensors).
 
     Sensors (up to 4), each: a bit, a state byte - its high nibble the kind, its low nibble the sensor's place in the
     aircraft's own sensor list (`slot`; 0x10, 0x11, 0x12 on a jet with three detecting sensors) - then by kind:
@@ -873,7 +879,7 @@ def flight_sensors(n: int, raw: bytes, layout: str = "2026", phase: int = 0) -> 
     (up to 8), each: two bytes (`id`), optionally three floats (`from`), then either a point (three
     floats, `point`) and three u16 (`words`) or six floats (`direction`, a unit vector, and `more`), a float (`time`,
     the replay time), 2 bits, an optional byte, three bits (the middle one says a byte follows, `extra`) and an
-    optional u32 (`word`).
+    optional u32 (`word`); in the "2026-12" layout one more bit ends each target.
 
     What the data shows (a ground battle's server replay, 13,231 entries; recon drones and older aircraft send no
     sensors): a jet's slot-0 sensor lists aircraft and helicopters of both teams out to 35 km and weapons in flight
@@ -906,6 +912,7 @@ def flight_sensors(n: int, raw: bytes, layout: str = "2026", phase: int = 0) -> 
     r.skip(96 + 32 + 32)
     r.align()
     r.raw(7)
+    r.bits(form["pre"])
     _engines(r, form["engine"])
     sensors: list[dict[str, Any]] = []
     if read_sensors(r, sensors):
@@ -915,7 +922,7 @@ def flight_sensors(n: int, raw: bytes, layout: str = "2026", phase: int = 0) -> 
     if count:
         r.byte()
     targets: list[dict[str, Any]] = []
-    read_targets(r, targets)
+    read_targets(r, targets, form["target"])
     return {"sensors": sensors, "targets": targets}
 
 
@@ -953,7 +960,7 @@ def read_sensors(r: Bits, out: list) -> int:
     return n
 
 
-def read_targets(r: Bits, out: list) -> None:
+def read_targets(r: Bits, out: list, tail: int = 0) -> None:
     """The target list read (see `flight_sensors`): each target is added to `out` as a dict."""
     for _ in range(_count(r.bits(4), 8)):
         t: dict[str, Any] = {"id": (r.byte(), r.byte())}
@@ -976,6 +983,7 @@ def read_targets(r: Bits, out: list) -> None:
             t["extra"] = r.byte()
         if r.flag():
             t["word"] = r.u32()
+        r.bits(tail)
         out.append(t)
 
 
@@ -1881,6 +1889,7 @@ def flight_extras(n: int, raw: bytes, layout: str = "2026", phase: int = 0) -> d
     word = r.u32()
     r.align()
     seven = r.raw(7)
+    r.bits(form["pre"])
     engines = []
     for _ in range(_count(r.byte(), 15)):
         has = r.flag()
