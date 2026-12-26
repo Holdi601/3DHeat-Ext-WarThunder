@@ -72,7 +72,7 @@ def test_unknown_id_fields_are_skipped_by_their_width():
     assert k == {"killerPid": 7, "victimPid": 9}
 
 
-@pytest.mark.parametrize("layout", ["2026", "2025"])
+@pytest.mark.parametrize("layout", ["2026", "2025", "2026-12"])
 def test_flight_model(layout):
     planes = [(344, 100.5, 2000.0, -300.25, synth.attitude(90)), (345, -5.0, 10.0, 7.0, 0), (400, 1.0, 2.0, 3.0, 0)]
     payload = synth.flight(planes, layout)
@@ -80,8 +80,8 @@ def test_flight_model(layout):
     assert err is None
     assert [(u, x, y, z) for u, x, y, z, _ in got] == [(u, x, y, z) for u, x, y, z, _ in planes]
     assert wrpl.flight_layout([payload]) == layout
-    other = "2025" if layout == "2026" else "2026"
-    assert wrpl.read_flight(payload, other)[1] is not None
+    for other in set(wrpl.FLIGHT_LAYOUTS) - {layout}:
+        assert wrpl.read_flight(payload, other)[1] is not None
 
 
 def test_attitude_is_counted_from_east():
@@ -125,7 +125,8 @@ def test_chat_with_and_without_flag_byte():
         wrpl.read_chat(b"\x00\x40abc")
 
 
-def test_flight_entry_extras_wherever_the_entry_starts():
+@pytest.mark.parametrize("layout", ["2026", "2026-12"])
+def test_flight_entry_extras_wherever_the_entry_starts(layout):
     # The second entry starts mid-byte: its 7 bytes are aligned to the packet, so the entry's phase is needed.
     word = synth.velocity_word(-120.0, 15.0, 240.0)
     extras = {
@@ -133,12 +134,12 @@ def test_flight_entry_extras_wherever_the_entry_starts():
               "engines": [(7, 32767, None), (8, None, 90)]},
         345: {"word": word, "seven": bytes([0x04, 0x8C, 0, 0, 0, 0x03, 0]), "ammo": [1]},
     }
-    payload = synth.flight([(344, 1.0, 2.0, 3.0, 0), (345, 4.0, 5.0, 6.0, 0)], extras=extras)
+    payload = synth.flight([(344, 1.0, 2.0, 3.0, 0), (345, 4.0, 5.0, 6.0, 0)], layout, extras)
     raw: list = []
-    got, err = wrpl.read_flight(payload, "2026", raw)
+    got, err = wrpl.read_flight(payload, layout, raw)
     assert err is None and len(raw) == 2
     assert {r[3] for r in raw} != {0}  # at least one entry starts mid-byte
-    a, b = (wrpl.flight_extras(n, bits, "2026", phase) for _, n, bits, phase in raw)
+    a, b = (wrpl.flight_extras(n, bits, layout, phase) for _, n, bits, phase in raw)
     assert a["ammo"] == [250, 140, 170] and b["ammo"] == [1]
     assert a["nibbles"][1:4] == [11, 5, 10] and a["throttle"] == 12 / 15
     assert a["elevator"] == pytest.approx(3 / 7) and a["aileron"] == pytest.approx(-3 / 7)

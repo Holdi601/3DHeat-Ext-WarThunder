@@ -100,10 +100,12 @@ def flight(aircraft: list[tuple[int, float, float, float, int]], layout: str = "
         w.raw(zigzag(len(ammo)))  # the weapons' rounds
         for n in ammo:
             w.raw(zigzag(n))
-            if layout == "2026":
+            if layout != "2025":
                 w.raw(zigzag(0))
         w.f32(x).f32(y).f32(z).u32(att).u32(ex.get("word", 0)).align()
         w.raw(ex.get("seven", bytes(7)))
+        if layout == "2026-12":
+            w.flag(False)
         engines = ex.get("engines", [(0, None, None)])
         w.raw(bytes([len(engines)]))
         for state, burn, cond in engines:
@@ -113,8 +115,8 @@ def flight(aircraft: list[tuple[int, float, float, float, int]], layout: str = "
             w.flag(cond is not None)
             if cond is not None:
                 w.raw(bytes([cond]))
-            w.raw(bytes(2 if layout == "2026" else 1))
-        if layout == "2026":
+            w.raw(bytes(2 if layout != "2025" else 1))
+        if layout != "2025":
             w.raw(b"\x00")  # no sensors
         w.raw(b"\x00")  # no countermeasures
         w.bits(0, 4).flag(False).flag(False)  # no targets, no tails

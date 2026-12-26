@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Aircraft of replay version 101431 (December 2026) are read again: a flight entry has one bit more before its
+  engines and one more at the end of each target (flight layout `2026-12`). Before, about 92% of the flight packets
+  were dropped and battles had almost no aircraft tracks.
+- A replay's flight layout is told from packets of the whole recording, not its first 80, which are mostly empty.
 - An extract that writes an empty or broken .glb (or any other empty file) is no longer recorded as
   installed: the map fails with "<file>: empty or broken glTF, not installed", and the status shows such a
   file already in the levels folder as `changed`, so the program offers to extract it again.
