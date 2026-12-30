@@ -48,7 +48,22 @@ AIM_COLUMNS = [
     ("luckJudged", "f32"), ("endsSeen", "f32"), ("salvoHit", "f32"), ("seconds", "f32"), ("toX", "f32"),
     ("toY", "f32"), ("toZ", "f32"), ("own", "f32"), ("fall", "f32"), ("reason", "str"), ("cover", "f32"),
     ("coverAt", "f32"), ("dispH", "f32"), ("dispV", "f32"), ("fromX", "f32"), ("fromY", "f32"), ("fromZ", "f32"),
+    # Near misses (`nearmiss` rows, see near_rows).
+    ("missKind", "str"), ("missRole", "str"), ("missDistance", "f32"), ("missRight", "f32"), ("missUp", "f32"),
+    ("missFwd", "f32"), ("missPassUp", "f32"), ("impactX", "f32"), ("impactY", "f32"), ("impactZ", "f32"),
+    ("closeX", "f32"), ("closeY", "f32"), ("closeZ", "f32"), ("missCalc", "f32"), ("burst", "f32"),
+    ("missNear", "f32"),
 ]
+
+#: Near misses: a shell's path as read passing an enemy ground unit's box by up to FAR_MISS metres (in the plane
+#: square to the line at its range), or striking the ground short of it within FAR_SHORT metres of its hull, gives a
+#: `nearmiss` row; NEAR_MISS and NEAR_SHORT metres are what the viewer calls near by default. The path is the
+#: model's (missCalc 1): the gun line as read is good to about NEAR_ACCURACY metres (the fitted 1-sigma floor).
+NEAR_MISS, FAR_MISS = 2.0, 10.0
+NEAR_SHORT, FAR_SHORT = 5.0, 25.0
+NEAR_ACCURACY = 1.6
+#: One shooter's shells at one unit with gaps under this many seconds are one situation (a duel).
+BURST_GAP = 20.0
 
 #: A nominal tank (m): length, beam, height. The replay does not say a vehicle's size.
 TANK = (6.5, 3.3, 2.4)
@@ -291,6 +306,102 @@ def blocked(muzzle: tuple[float, float, float], d: tuple[float, float, float], v
     return float(r[under[0]]) if len(under) else None
 
 
+def near_rows(out: list[dict[str, Any]], check: dict, g: dict[str, Any], s: dict[str, Any], by: dict, ground_tracks,
+              track: str, muzzle, d, v0: float, k: float, target: str | None, hit_track: str | None, ground,
+              bursts: dict) -> None:
+    """
+    The `nearmiss` rows of one shell (the 3DHeat near-miss rows): each enemy ground unit, other than one it hit,
+    whose box its path passed by up to FAR_MISS metres (`beside`, `over`), or short of which it struck the ground
+    within FAR_SHORT metres of the hull (`short`: `impact*` the ground point, `missPassUp` how far over the box's
+    middle the path would have passed had the ground not been there). Offsets (`missRight`, `missUp`, `missFwd`)
+    are from the box's middle in the unit's own hull frame; `close*` where the path came closest.
+    """
+    hl = math.hypot(d[0], d[2]) or 1e-9
+    fx, fz = d[0] / hl, d[2] / hl
+    rx, rz = fz, -fx
+    L, B, H = TANK
+    for other in ground_tracks:
+        if other == track or other == hit_track:
+            continue
+        o0 = by[other].at(g["time"], 1.0)
+        if o0 is None or not o0.get("team") or o0.get("team") == s.get("team") or _num(o0.get("alive")) == 0:
+            continue
+        ox, oz = o0["x"] - muzzle[0], o0["z"] - muzzle[2]
+        rng0 = ox * fx + oz * fz
+        if rng0 < 10 or rng0 > NEAR_RANGE or abs(ox * rx + oz * rz) > FAR_SHORT + L:
+            continue
+        T = 0.0
+        o = o0
+        for _ in range(2):
+            o = by[other].at(g["time"] + T, 1.0) or o0
+            mid = (o["x"], o["y"] + H / 2, o["z"])
+            side, upm, t, _ = crossing(muzzle, d, v0, k, mid)
+            T = t if math.isfinite(t) else 0.0
+        if not math.isfinite(side):
+            continue
+        rng = (mid[0] - muzzle[0]) * fx + (mid[2] - muzzle[2]) * fz
+        th = math.radians(_num(o.get("heading")) or 0.0)
+        width = presented(L, B, th - math.atan2(fx, fz))
+        depth = presented(L, B, th - math.atan2(fx, fz) + math.pi / 2)
+        tf, tr = (math.sin(th), math.cos(th)), (math.cos(th), -math.sin(th))
+        side_gap = abs(side) - width / 2
+        at = blocked(muzzle, d, v0, k, rng - depth / 2, ground) if ground is not None else None
+        impact = (math.nan,) * 3
+        pass_up = math.nan
+        if at is not None:
+            # Struck the ground short of the unit: how far on the ground from its hull edge.
+            along = rng - depth / 2 - at
+            dist = math.hypot(along, max(side_gap, 0.0))
+            if dist > FAR_SHORT:
+                continue
+            s_ = at / hl
+            t_ = flight(v0, k, s_)
+            fall = 0.5 * GRAVITY * t_ * t_ if math.isfinite(t_) else 0.0
+            impact = (muzzle[0] + fx * at, muzzle[1] + d[1] * s_ - fall, muzzle[2] + fz * at)
+            point = impact
+            kind, near = "short", NEAR_SHORT
+            pass_up = upm
+        else:
+            up_gap = upm - H / 2
+            if side_gap <= 0 and abs(upm) <= H / 2:
+                continue  # through the box as read, yet no hit: no near miss to claim
+            dist = math.hypot(max(side_gap, 0.0), max(up_gap, 0.0))
+            if dist > FAR_MISS:
+                continue
+            point = (mid[0] + rx * side, mid[1] + upm, mid[2] + rz * side)
+            kind = "over" if up_gap > 0 and up_gap >= side_gap else "beside"
+            near = NEAR_MISS
+            if kind == "over" and ground is not None:
+                land = blocked(muzzle, d, v0, k, rng + 3000.0, ground, start=rng)
+                if land is not None:
+                    s_ = land / hl
+                    t_ = flight(v0, k, s_)
+                    fall = 0.5 * GRAVITY * t_ * t_ if math.isfinite(t_) else 0.0
+                    impact = (muzzle[0] + fx * land, muzzle[1] + d[1] * s_ - fall, muzzle[2] + fz * land)
+        rel = (point[0] - mid[0], point[1] - mid[1], point[2] - mid[2])
+        key = (track, other)
+        b = bursts.get(key)
+        if b is None or g["time"] - b[0] > BURST_GAP:
+            check["bursts"] = check.get("bursts", 0) + 1
+            b = [g["time"], check["bursts"]]
+            bursts[key] = b
+        b[0] = g["time"]
+        row = {c: o.get(c) for c in ("track", "player", "userId", "team", "life", "uid", "kind", "type", "Vehicle",
+                                     "VehicleName", "VehicleShortName", "VehicleNameKey", "ai", "isPlayer", "match",
+                                     "mission")}
+        row.update(event="nearmiss", time=g["time"] + T, x=o["x"], y=o["y"], z=o["z"], other=track,
+                   otherLife=s.get("life"), otherVehicle=s.get("Vehicle"), fromX=muzzle[0], fromY=muzzle[1],
+                   fromZ=muzzle[2], missKind=kind, missRole="target" if other == target else "bystander",
+                   missDistance=round(dist, 2), missRight=rel[0] * tr[0] + rel[2] * tr[1], missUp=rel[1],
+                   missFwd=rel[0] * tf[0] + rel[2] * tf[1], missPassUp=pass_up, impactX=impact[0],
+                   impactY=impact[1], impactZ=impact[2], closeX=point[0], closeY=point[1], closeZ=point[2],
+                   missCalc=1, burst=b[1], missNear=round(dist / near, 3), unitMetres=1.0)
+        out.append(row)
+        check["nearMisses"] = check.get("nearMisses", 0) + 1
+        kinds = check.setdefault("nearKinds", {})
+        kinds[kind] = kinds.get(kind, 0) + 1
+
+
 def salvo_rows(data: list[dict[str, Any]], arms=None, own_user: str = "", ground=None) -> tuple[list[dict[str, Any]], dict]:
     """
     One `salvo` row per tank main-gun shot (at the shell's place at its target's range, or at 400 m along the line
@@ -317,7 +428,10 @@ def salvo_rows(data: list[dict[str, Any]], arms=None, own_user: str = "", ground
         v.sort(key=lambda r: r["time"])
     shots.sort(key=lambda r: (r["track"], r["time"]))
     out: list[dict[str, Any]] = []
-    check = {"shots": 0, "noTurret": 0, "hits": 0, "expected": 0.0, "targets": defaultdict(int), "noBallistics": 0}
+    check = {"shots": 0, "noTurret": 0, "hits": 0, "expected": 0.0, "targets": defaultdict(int), "noBallistics": 0,
+             "nearMisses": 0, "nearKinds": {}, "nearAccuracy": NEAR_ACCURACY, "nearLimit": FAR_MISS,
+             "nearShortLimit": FAR_SHORT}
+    bursts: dict = {}
     count: dict[str, int] = defaultdict(int)
     used: set[int] = set()
     last: dict[str, float] = {}
@@ -388,6 +502,8 @@ def salvo_rows(data: list[dict[str, Any]], arms=None, own_user: str = "", ground
         if found and how == "nearest" and len(found) > 1 and found[1][0] <= AMBIGUOUS * max(found[0][0], 1.0):
             how += "+ambiguous"
             also = found[1][1]
+        near_rows(out, check, g, s, by, ground_tracks, track, muzzle, d, v0, k, target,
+                  target if hit is not None else None, ground, bursts)
         row: dict[str, Any] = {c: g.get(c) for c in ("track", "player", "userId", "team", "life", "uid", "kind", "type",
                                                      "Vehicle", "VehicleName", "VehicleShortName", "VehicleNameKey",
                                                      "ai", "isPlayer", "match", "mission")}

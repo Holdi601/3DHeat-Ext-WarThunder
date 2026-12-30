@@ -44,6 +44,29 @@ the enemy ground unit the line passed nearest (within 3° and 4 km). A second en
 
 `volley` counts a tank's shots, `shells` is always 1 and the ellipse columns are 0: a tank gun fires one shell.
 
+## Near misses
+
+Each shell whose path as read passed an enemy ground unit's box by up to 10 m, or struck the ground within 25 m
+short of its hull, gives a `nearmiss` row for that unit (3DHeat's near-miss rows; the viewer calls up to 2 m, and
+5 m on the ground, near by default). One shell can pass several units: its target (`missRole` `target`) and
+bystanders. Team-mates' shells and hits never count.
+
+| Column | Meaning |
+|---|---|
+| `track`, `x`, `y`, `z` | the unit missed, where it was when the shell got there |
+| `other`, `fromX`, `fromY`, `fromZ` | the shooter's track and its muzzle |
+| `missKind` | `beside`, `over` (above the roof; `impact*` where it came down behind, from the level's ground), `short` (into the ground before the unit; `impact*` that point) |
+| `missDistance` | metres: past the box in the plane square to the line of fire; for `short`, on the ground from the hull's edge |
+| `missRight`, `missUp`, `missFwd` | where it passed (for `short`: struck), metres from the box's middle in the unit's own hull frame |
+| `missPassUp` | `short` only: how far over the box's middle the path would have passed had the ground not been there |
+| `closeX`, `closeY`, `closeZ` | that point |
+| `burst` | one shooter's shells at one unit with gaps under 20 s: one duel |
+| `missNear` | `missDistance` / 2 m (`short`: / 5 m) |
+| `missCalc` | 1: the path is this converter's model (gun line and ballistics), not a recorded shell |
+
+The box is a nominal tank (6.5 x 3.3 x 2.4 m) turned by the unit's heading; the path is good to about 1.6 m (the
+fitted spread floor above), so shorter distances are not told apart (`selfCheck.aim.nearAccuracy`).
+
 ## How exact it is
 
 Fitted and checked on 104 local battles (14,058 shots with a target, 8,277 hits):

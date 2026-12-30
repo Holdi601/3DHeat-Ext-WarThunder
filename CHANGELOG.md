@@ -9,6 +9,10 @@
 - `recorder` in the match document: the player whose own recording this is, by the name in the rows.
 - `selfCheck.completeness` counts every kind of packet (read, kept whole, lost), and a chat packet that does not parse
   is kept whole in the messages sidecar instead of being dropped.
+- Near misses: a `nearmiss` row for each enemy ground unit a tank shell's path passed by up to 10 m, or struck
+  the ground within 25 m short of: where the unit was, how far and on which side in its own hull frame
+  (`missRight`, `missUp`, `missFwd`), beside / over / short with the impact point and how high the path would have
+  passed (`missPassUp`), target or bystander, the shooter, and duels (docs/aim.md#near-misses).
 - Aim and shells: every tank main-gun shot gets a `salvo` row (the gun's line from hull, turret and gun, the
   enemy it was fired at, where the shell passed it, the target's lead and turn, the chance this aim hits) and an
   `impact` row where it ended. Each path is checked against the level's ground from the install's heightmap
