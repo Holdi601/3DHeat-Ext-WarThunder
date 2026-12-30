@@ -1,0 +1,68 @@
+---
+title: Aim and shells
+nav_order: 13.5
+---
+
+# Aim and shells
+
+For each main-gun shot of a tank (`gun_shot`), the converter writes a `salvo` row: where the gun pointed, the
+enemy it was fired at, how far off the shell passed it, and how likely a hit was with that aim. A second row,
+`impact`, marks where the shell ended. The 3DHeat viewer's **Aim & shells** window reads both
+([Aim and shells](https://holdi601.github.io/3DHeat/aim-and-shells.html)).
+
+## What the replay holds
+
+- Every single shot of a tank gun (`gun_shot`), with no direction.
+- Every projectile that hit a unit (`shot`), with the hit point. Shells that missed are not sent.
+- Each tank's hull attitude, turret yaw and gun pitch (server replays: every player's view too).
+
+So a shot's line comes from the turret at the moment of the shot: the hull's heading, pitch and roll, turned by
+the turret's yaw and the gun's pitch. The shell flies that line with the drag and drop of its own shell type
+(muzzle speed, mass, calibre and drag from your install).
+
+## The target
+
+The unit the shell hit, when a main-calibre hit of the shooter comes within 5 s and 2° of the line. Otherwise
+the enemy ground unit the line passed nearest (within 3° and 4 km). A second enemy almost as near is named in
+`alsoNear` (`targetHow` `nearest+ambiguous`).
+
+## The columns
+
+| Column | Meaning |
+|---|---|
+| `aimSide`, `aimUp` | where the shell passed the target, metres right of and over its middle (the middle is 1.2 m over the ground) |
+| `aimDistance` | the target's range, m |
+| `leadSide`, `leadUp` | the same against where the target's course and speed at the shot would have taken it |
+| `turnSide`, `targetTurned`, `turnDegrees`, `speedChange` | the target's own move against that course while the shell flew |
+| `viewSide`, `viewUp` | the player's view at the shot, at the target's range (server replays) |
+| `hits`, `hitsExpected`, `hitsBest` | 1 for a hit; the chance this aim hits; the chance with the shell through the target's middle |
+| `dispH`, `dispV` | the reading's spread at that range (one standard deviation side to side and up and down, m) |
+| `cover`, `coverAt` | 1 when the shell's path as read goes into the ground before the target, and how far out (m) |
+| `reason` | for a miss: `aim` (its chance was under 40 % of a perfect aim's), `ground` (path into the ground), `near` (the aim was on; see below) |
+| `fromX`, `fromY`, `fromZ` | the muzzle |
+| `seconds`, `fall` | flight time; how steeply the shell fell at the target (rad) |
+
+`volley` counts a tank's shots, `shells` is always 1 and the ellipse columns are 0: a tank gun fires one shell.
+
+## How exact it is
+
+Fitted and checked on 104 local battles (14,058 shots with a target, 8,277 hits):
+
+- **The line.** On hits, the line as read passes the hit point with a median 0.01 m side to side; up and down it
+  lay 0.09 m low at no range and 0.41 m lower each kilometre, which the converter adds back (muzzle 1.9 m over the
+  track point, line lifted 0.41 mrad). What remains is the reading's error: about 0.3 m side to side and 0.45 m up
+  and down (half the middle 50 %) from 100 m to 1.5 km, more under 100 m.
+- **The ground.** The path is walked in 0.5 m steps against your install's heightmap. Buildings, walls and trees
+  are left out: shells go through what can be destroyed, and the replay does not say what already was. A straight
+  line to the hit point passed through a building on 662 of 2,026 hits, through the ground on 23. With the ground
+  only, 1,725 of 5,781 misses go into the ground, and 481 of 8,277 hits do too (6 %: there the gun pitch as read
+  was off).
+- **The chance.** Across the line of fire a window of 1.66 times the width the target shows, with a spread of
+  1.57 m and 2.18 mrad; up and down a window of 4 times its height with 3.83 m and 5.96 mrad (the replay's gun
+  pitch is rough: high or low tells only when off by metres); on a path into the ground 0.86 of that. Fitted on
+  one half of the battles it predicted the other half's hits within 2 % and 4 % (4,152 against 4,082; 4,125
+  against 3,968), Brier skill 0.36 and 0.14 over the base rate. Even dead on, about one shot in five misses
+  (`reason` `near`): it met a building, passed a gap in the target's shape, or the target was another than the
+  one named. The replay cannot tell which, and says so.
+- **Not in the replay:** the gun's own dispersion (tank guns barely spread: it is far under the reading's error),
+  and the size of each vehicle (a nominal tank of 6.5 x 3.3 x 2.4 m is used).

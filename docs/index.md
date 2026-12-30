@@ -66,7 +66,7 @@ update itself.
 | [Levels](levels.md) | `heat3d-wt-level`: levels from your install as `.glb` |
 | [Ranges catalogue](ranges.md) | `heat3d-wt-ranges`: weapons' reach, sights and sensors from your install |
 | [How it reads a replay](how-it-reads.md) | what is read, and how it was checked |
-| [Aircraft](aircraft.md), [Ground units and camera](ground.md), [Hits, gunfire and fires](hits.md) | the details behind the columns |
+| [Aircraft](aircraft.md), [Ground units and camera](ground.md), [Hits, gunfire and fires](hits.md), [Aim and shells](aim.md) | the details behind the columns |
 | [Economy](economy.md), [Objectives](objectives.md) | Silver Lions and research points; capture zones, airfields |
 | [Terms and licence](terms.md) | what it reads, sources, tests, licence |
 | [Command reference](cli-reference.md), [Column list](columns.md) | generated from the code |

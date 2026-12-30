@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Aim and shells: every tank main-gun shot gets a `salvo` row (the gun's line from hull, turret and gun, the
+  enemy it was fired at, where the shell passed it, the target's lead and turn, the chance this aim hits) and an
+  `impact` row where it ended. Each path is checked against the level's ground from the install's heightmap
+  (`cover`, `coverAt`); a miss is the aim's, the ground's, or not explained by the aim (`reason`). Muzzle height,
+  line lift and the hit chance are fitted on 104 battles and checked on halves the fit had not seen
+  (docs/aim.md). The viewer's Aim & shells window shows them.
 - An extract that writes an empty or broken .glb (or any other empty file) is no longer recorded as
   installed: the map fails with "<file>: empty or broken glTF, not installed", and the status shows such a
   file already in the levels folder as `changed`, so the program offers to extract it again.

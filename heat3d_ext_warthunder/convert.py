@@ -30,7 +30,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import arsenal, damage_parts, ecs, economy, install, mapside, names as vehicle_names, wrpl
+from . import aiming, arsenal, damage_parts, ecs, economy, install, mapside, names as vehicle_names, wrpl
 from . import objectives as mission_objectives
 
 #: Vehicle types in the results' crafts_info: which are aircraft, which helicopters, which boats.
@@ -288,6 +288,8 @@ COLUMNS = [
     ("mapSideFrom", "str"),
     ("effect", "str"),
 ]
+# The aim and shells rows' own columns (aiming.py), after the rest.
+COLUMNS += [c for c in aiming.AIM_COLUMNS if c[0] not in {n for n, _ in COLUMNS}]
 
 
 @dataclass
@@ -5216,6 +5218,10 @@ def convert(paths: list[Path], out: Path, game: str | None = None, smoothing: bo
     econ = economy.annotate(data, eco, difficulty(r.header), lives=all_lives, kills=r.kills, hits=r.hits,
                              detections=r.detections, board=board, fired=shots_fired(msgs), where=_at_time,
                              label=_label)
+    # Each tank main-gun shot's line, target and outcome (aiming.py), its path checked against the level's ground.
+    shots_aimed, more["aim"] = aiming.salvo_rows(data, arms_install, author,
+                                                 level_heights(r.header.get("level") or "", game))
+    data.extend(shots_aimed)
     # The outcome contract (the viewer's data-formats page): one battle, so it is round 1, and
     # the round's outcome is the match's. After the economy, so its reward rows carry it too.
     for row in data:
