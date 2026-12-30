@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0
 
 - Every conversion checks itself: are all people of the replay there, inside the map, moving at a plausible speed,
   for the whole length, with their kills and the winner? The answer, `good` or `incomplete` with the reason, is in the
@@ -22,9 +22,8 @@
 - An extract that writes an empty or broken .glb (or any other empty file) is no longer recorded as
   installed: the map fails with "<file>: empty or broken glTF, not installed", and the status shows such a
   file already in the levels folder as `changed`, so the program offers to extract it again.
-
-## 0.13.0
-
+- The game's Oodle library is opened without its own folder in the search for the runtime it needs: Arm versions lie
+  beside it, and a process that got one of those could fail or stop.
 - Textures shrunk from their mip levels keep their colour where alpha is 0 or low: each channel is resized on
   its own (Pillow weights an RGBA picture's colour by its alpha, which darkened textures that keep gloss or a
   mask there).

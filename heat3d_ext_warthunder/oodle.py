@@ -66,6 +66,20 @@ def find_oodle(game: Path | None = None, extra: str | os.PathLike[str] | None = 
     return None
 
 
+def _open(path: Path) -> ctypes.CDLL:
+    """The library, with its own folder left out of the search for what it needs.
+
+    Beside it lie the Visual C++ runtimes for Arm. ctypes would look there first
+    and an x64 process that gets one of those fails or dies in the load.
+    """
+    if sys.platform != "win32":
+        return ctypes.CDLL(str(path))
+    try:
+        return ctypes.CDLL(str(path), winmode=0x1000)  # LOAD_LIBRARY_SEARCH_DEFAULT_DIRS: program and system
+    except OSError:
+        return ctypes.CDLL(str(path), winmode=0)  # the standard search order, which leaves its folder out too
+
+
 def load_oodle(game: Path | None = None) -> ctypes.CDLL:
     """Load the library once and keep it; raise `OodleUnavailable` if there is none."""
     global _library, _library_path
@@ -76,7 +90,7 @@ def load_oodle(game: Path | None = None) -> ctypes.CDLL:
         if not found.is_file():
             continue
         try:
-            library = ctypes.CDLL(str(found))
+            library = _open(found)
             fn = library.OodleLZ_Decompress
         except (OSError, AttributeError) as e:  # an Arm64EC-only build, or not Oodle at all
             errors.append(f"{found}: {e}")
