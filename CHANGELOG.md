@@ -6,6 +6,7 @@
   for the whole length, with their kills and the winner? The answer, `good` or `incomplete` with the reason, is in the
   table's footer (`heat3d_check`), in the match document (`selfCheck.check`) and on one `HEAT3D_CHECK` line per file
   (https://github.com/Holdi601/3DHeat/blob/main/docs/converters.md#the-verdict).
+- `recorder` in the match document: the player whose own recording this is, by the name in the rows.
 - `selfCheck.completeness` counts every kind of packet (read, kept whole, lost), and a chat packet that does not parse
   is kept whole in the messages sidecar instead of being dropped.
 - Aim and shells: every tank main-gun shot gets a `salvo` row (the gun's line from hull, turret and gun, the
