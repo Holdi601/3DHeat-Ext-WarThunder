@@ -30,7 +30,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import aiming, arsenal, damage_parts, ecs, economy, install, mapside, names as vehicle_names, wrpl
+from . import aiming, arsenal, damage_parts, ecs, economy, heat3d_check, install, mapside, names as vehicle_names, wrpl
 from . import objectives as mission_objectives
 
 #: Vehicle types in the results' crafts_info: which are aircraft, which helicopters, which boats.
@@ -571,6 +571,7 @@ def read(paths: list[Path], game: str | Path | None = None, level_heights_: bool
                     r.chat.append({"t": t, **wrpl.read_chat(pk.payload)})
                 except wrpl.FormatError:
                     problems["chat"] += 1
+                    r.raw.append((t, 3, None, pk.payload))
             elif pk.type == 6:
                 seen["entity"] += 1
                 r.stream.feed(pk.payload, t)
@@ -3765,6 +3766,36 @@ def _engine(engines: tuple) -> tuple[str | None, float | None, int | None]:
     return state, burn, cond
 
 
+def completeness(r: Replay, sidecars: list[str]) -> dict[str, Any]:
+    """
+    The `completeness` block of 3DHeat's converter rule: per kind of packet how many the replay holds, how many were
+    read and how many are only kept whole in the messages sidecar. A packet that does not parse is kept there too; what
+    does not parse inside an entity's creation (`entity ...`) is not, and counts as lost.
+    """
+    types: dict[str, dict[str, int]] = {}
+
+    def add(kind: str, seen: int, raw: int = 0, lost: int = 0) -> None:
+        types[kind] = {"seen": seen, "decoded": seen - raw - lost, "partial": 0, "raw": raw, "lost": lost}
+
+    for kind, n in sorted(r.packets.items()):
+        add(kind, n, min(n, r.problems.get(kind, 0)))
+    if r.chat or r.problems.get("chat"):
+        add("chat", len(r.chat) + r.problems.get("chat", 0), r.problems.get("chat", 0))
+    named = Counter("packet" if mid is None else f"message {mid:#06x}" for _t, _ptype, mid, _p in r.raw)
+    camera = f"message {wrpl.CAMERA:#06x}"  # in the table, thinned; every one of them in the sidecar
+    for kind, n in sorted(named.items()):
+        if kind != camera:
+            add(f"unread {kind}", n, n)
+    unread = sum(1 for x in r.stream.replications if x[4] is None)
+    add("component update", len(r.stream.replications), unread)
+    add("entity message", len(r.stream.messages), len(r.stream.messages))
+    for kind, n in sorted(r.problems.items()):
+        if kind.startswith("entity "):
+            add(kind, n, 0, n)
+    return {"rule": "https://github.com/Holdi601/3DHeat/blob/main/docs/converters.md", "sidecars": sidecars,
+            "types": types, "lost": sum(t["lost"] for t in types.values())}
+
+
 def flight_table(r: Replay):
     """
     The flight sidecar: every flight-model entry of every aircraft, whole (its
@@ -5257,9 +5288,10 @@ def convert(paths: list[Path], out: Path, game: str | None = None, smoothing: bo
     for k in doc["kills"]:
         k["weaponName"] = arms.lookup(k.get("weapon") or "")[0]
     doc["objectives"], zone_rows, doc["selfCheck"]["objectives"] = objectives(r, all_lives, doc, game)
+    doc["selfCheck"]["completeness"] = completeness(r, [f"{name}.{w}.parquet" for w in ("messages", "flight", "objectives")])
     doc["selfCheck"]["mapSide"] = map_sides(data, doc["objectives"], doc["battle"].get("gameMode") or "",
                                             doc["selfCheck"]["objectives"].get("teams") or {})
-    pq.write_table(table(data), tpath, compression="snappy", row_group_size=256_000)
+    pq.write_table(heat3d_check.stamp(table(data), doc, "warthunder"), tpath, compression="snappy", row_group_size=256_000)
     pq.write_table(objectives_table(zone_rows), folder / f"{name}.objectives.parquet", compression="zstd")
     jpath.write_text(json.dumps(doc, indent=1, ensure_ascii=False), encoding="utf-8")
     return tpath, jpath

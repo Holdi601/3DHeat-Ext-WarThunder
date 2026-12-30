@@ -466,3 +466,25 @@ def test_a_server_replay_is_decided_by_the_tickets():
     left = SimpleNamespace(results={"authorUserId": "8"})
     res = convert.battle_result(left, roster, _board([900, 500]))
     assert res["winner"] is None and res["endReason"] is None
+
+
+def test_the_verdict_and_what_was_not_read(converted):
+    table, doc, _path = converted
+    verdict = json.loads(table.schema.metadata[b"heat3d_check"])
+    assert verdict["game"] == "warthunder" and doc["selfCheck"]["check"] == verdict
+    whole = doc["selfCheck"]["completeness"]
+    assert whole["lost"] == 0 and whole["types"]["chat"]["decoded"] == 1
+    for t in whole["types"].values():
+        assert t["seen"] == t["decoded"] + t["partial"] + t["raw"] + t["lost"] and min(t.values()) >= 0
+
+
+def test_a_chat_line_that_does_not_parse_is_kept_whole(tmp_path, monkeypatch):
+    def broken(_payload):
+        raise wrpl.FormatError("new layout")
+
+    monkeypatch.setattr(convert.wrpl, "read_chat", broken)
+    f = tmp_path / "a.wrpl"
+    f.write_bytes(battle())
+    r = convert.read([f])
+    assert not r.chat and [x[1] for x in r.raw].count(3) == 1
+    assert convert.completeness(r, [])["types"]["chat"] == {"seen": 1, "decoded": 0, "partial": 0, "raw": 1, "lost": 0}

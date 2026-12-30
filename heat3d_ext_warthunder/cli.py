@@ -32,6 +32,7 @@ from pathlib import Path
 from . import __version__, names
 from .container import pack
 from .convert import convert
+from . import heat3d_check
 from .match_name import settle, stem_of
 from .wrpl import FormatError, read_header
 
@@ -163,8 +164,11 @@ def _run(args: argparse.Namespace, scratch: Path) -> int:
             if args.loose:
                 table = settle(table, args.out, "warthunder")[0]
                 print(f"ok {table} {table.with_name(stem_of(table.name) + '.match.json')}")
+                heat3d_check.report(table)
                 continue
-            print(f"ok {settle(pack(table, _info(doc)), args.out, 'warthunder')[0]}")
+            packed = settle(pack(table, _info(doc)), args.out, "warthunder")[0]
+            print(f"ok {packed}")
+            heat3d_check.report(packed)
         except (OSError, ValueError, zipfile.BadZipFile) as e:
             print(f"failed {files[0]}: packing {table.name}: {e} (the loose files are kept)")
             bad.append((files[0], str(e)))
