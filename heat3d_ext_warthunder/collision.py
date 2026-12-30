@@ -22,6 +22,7 @@ Only the shapes are read; materials, physics and destruction data are skipped.
 
 from __future__ import annotations
 
+import os
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -84,6 +85,32 @@ class ResourceIndex:
 
     def collision(self, name: str) -> tuple[Path, int] | None:
         return self.where.get((name + "_collision", COLLISION_CLASS))
+
+
+_shared: dict[tuple[str, ...], tuple[tuple, ResourceIndex]] = {}
+
+
+def shared_index(*res_dirs: Path) -> ResourceIndex:
+    """The index over these folders, read once per run and again only when a pack was added, removed or changed.
+
+    Reading it opens every pack (seconds on a quiet disk, over a minute on a busy one), and each part list of
+    each replay asked for it anew.
+    """
+    packs = []
+    for d in res_dirs:
+        try:
+            with os.scandir(d) as entries:
+                for e in entries:
+                    if e.name.endswith(".grp"):
+                        st = e.stat()
+                        packs.append((e.path, st.st_size, st.st_mtime_ns))
+        except OSError:
+            continue
+    key, stamp = tuple(str(d) for d in res_dirs), tuple(sorted(packs))
+    kept = _shared.get(key)
+    if kept is None or kept[0] != stamp:
+        kept = _shared[key] = (stamp, ResourceIndex(*res_dirs))
+    return kept[1]
 
 
 def _sx13(v: int) -> int:

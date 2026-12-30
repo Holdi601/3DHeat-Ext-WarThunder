@@ -172,7 +172,7 @@ class PartOrder:
         if self.res_root is None:
             return None
         if self._index is None:
-            self._index = collision.ResourceIndex(*(self.res_root / d for d in RES_FOLDERS))
+            self._index = collision.shared_index(*(self.res_root / d for d in RES_FOLDERS))
         where = self._index.collision(model)
         if where is None:
             return None

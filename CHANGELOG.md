@@ -24,6 +24,7 @@
   file already in the levels folder as `changed`, so the program offers to extract it again.
 - The game's Oodle library is opened without its own folder in the search for the runtime it needs: Arm versions lie
   beside it, and a process that got one of those could fail or stop.
+- Several replays in one run: the game's model packs are looked through once, not again for every replay.
 - Textures shrunk from their mip levels keep their colour where alpha is 0 or low: each channel is resized on
   its own (Pillow weights an RGBA picture's colour by its alpha, which darkened textures that keep gloss or a
   mask there).
