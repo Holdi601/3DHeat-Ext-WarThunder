@@ -46,6 +46,10 @@
 - The game's Oodle library is opened without its own folder in the search for the runtime it needs: Arm versions lie
   beside it, and a process that got one of those could fail or stop.
 - Several replays in one run: the game's model packs are looked through once, not again for every replay.
+- A battle converts with about a third less CPU time (three ground battles: 62 s to 37 s, 48 s to 34 s, 47 s
+  to 33 s), with the same table: the table is built from each row's own columns, a unit's place at a moment is
+  found without listing its samples again, a ground unit's repeated position change is unpacked once, and single
+  bits are read straight from their byte.
 - Textures shrunk from their mip levels keep their colour where alpha is 0 or low: each channel is resized on
   its own (Pillow weights an RGBA picture's colour by its alpha, which darkened textures that keep gloss or a
   mask there).

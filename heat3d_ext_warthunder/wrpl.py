@@ -74,6 +74,7 @@ Coordinates are the game's own: metres, x east, y up, z north.
 
 from __future__ import annotations
 
+import functools
 import math
 import re
 import struct
@@ -138,7 +139,12 @@ class Bits:
         return v & ((1 << n) - 1)
 
     def flag(self) -> bool:
-        return self.bits(1) == 1
+        # One bit read straight from its byte (millions of calls a battle); the same as bits(1) == 1.
+        p = self.pos
+        if p >= self.n:
+            raise EOFError(f"bit {p}+1 past {self.n}")
+        self.pos = p + 1
+        return (self.d[p >> 3] >> (7 - (p & 7))) & 1 == 1
 
     def byte(self) -> int:
         return self.bits(8)
@@ -983,6 +989,8 @@ def read_targets(r: Bits, out: list) -> None:
 HISTORY = 32
 
 
+# Kept by their bytes: about half the deltas of a battle come again (a unit standing still sends the same one).
+@functools.lru_cache(maxsize=1 << 15)
 def _rle(src: bytes) -> bytes:
     """The ground deltas' 2-bit run-length code; the last byte, 111 or 222, says if the final byte holds one code or two."""
     last = len(src) - 1

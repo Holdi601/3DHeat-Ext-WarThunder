@@ -1755,6 +1755,10 @@ def _at_time(life: Life | None, t: float, near: float = 0.3) -> Sample | None:
     return s if abs(s.t - t) <= near else None
 
 
+def _sample_t(s: Sample) -> float:
+    return s.t
+
+
 def _where(life: Life | None, t: float) -> Sample | None:
     """
     Where the life was at t: between its samples, on the line between them
@@ -1763,8 +1767,8 @@ def _where(life: Life | None, t: float) -> Sample | None:
     """
     if life is None:
         return None
-    ts = [s.t for s in life.samples]
-    i = bisect.bisect_right(ts, t) - 1
+    # bisect on the samples themselves: building a list of their times was O(n) for each of ~40,000 calls
+    i = bisect.bisect_right(life.samples, t, key=_sample_t) - 1
     if i < 0:
         first = life.samples[0]
         return first if first.t - t <= 0.05 else None
@@ -2317,23 +2321,47 @@ def table(data: list[dict[str, Any]]):
     import numpy as np
     import pyarrow as pa
 
+    # Rows are sparse (a few dozen of the 222 columns each): walk each row's own keys once and fill every column
+    # where it has a value, instead of asking every row for every column (that was 14 s of a battle's 45).
+    n = len(data)
+    present: dict[str, tuple[list[int], list[Any]]] = {name: ([], []) for name, _ in COLUMNS}
+    for i, row in enumerate(data):
+        for k, v in row.items():
+            if v is not None:
+                slot = present.get(k)
+                if slot is not None:
+                    slot[0].append(i)
+                    slot[1].append(v)
     arrays, fields = [], []
     for name, kind in COLUMNS:
-        values = [row.get(name) for row in data]
+        idx, vals = present[name]
         if kind == "str":
-            arr = pa.array(["" if v is None else str(v) for v in values], type=pa.string()).dictionary_encode()
+            strs = [""] * n
+            for i, v in zip(idx, vals):
+                strs[i] = str(v)
+            arr = pa.array(strs, type=pa.string()).dictionary_encode()
             fields.append(pa.field(name, pa.dictionary(pa.int32(), pa.string())))
         elif kind == "bool":
-            arr = pa.array([None if v is None else bool(v) for v in values], type=pa.bool_())
+            bools: list[bool | None] = [None] * n
+            for i, v in zip(idx, vals):
+                bools[i] = bool(v)
+            arr = pa.array(bools, type=pa.bool_())
             fields.append(pa.field(name, pa.bool_()))
         elif kind == "i16":
-            mask = np.array([v is None for v in values], dtype=bool)
-            arr = pa.array(np.array([0 if v is None else v for v in values], dtype=np.int16), mask=mask)
+            mask = np.ones(n, dtype=bool)
+            ints = np.zeros(n, dtype=np.int16)
+            if idx:
+                where = np.array(idx, dtype=np.intp)
+                ints[where] = np.array(vals, dtype=np.int16)
+                mask[where] = False
+            arr = pa.array(ints, mask=mask)
             fields.append(pa.field(name, pa.int16()))
         else:
             t = pa.float64() if kind == "f64" else pa.float32()
-            arr = pa.array(np.array([np.nan if v is None else v for v in values], dtype=float), type=t,
-                           from_pandas=True)
+            floats = np.full(n, np.nan, dtype=float)
+            if idx:
+                floats[np.array(idx, dtype=np.intp)] = np.array(vals, dtype=float)
+            arr = pa.array(floats, type=t, from_pandas=True)
             fields.append(pa.field(name, t))
         arrays.append(arr)
     schema = pa.schema(fields, metadata={"heat3d": json.dumps(HINTS)})
