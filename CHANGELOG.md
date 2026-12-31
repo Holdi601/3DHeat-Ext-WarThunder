@@ -13,6 +13,8 @@
   Directions only where the game's makers state them; no sizes. `selfCheck.influences` names the file and lists what
   a replay does not hold (crew skill and level, how much a hurt part changes the aim, the spread while moving,
   consumables).
+- The side file is written also when nothing was wrong (no rows): it says the battle was read for influences, so
+  3DHeat says nothing affected a shot rather than that the game's recordings hold none.
 
 ## 0.13.0
 

@@ -47,3 +47,10 @@ def test_the_side_file_has_the_format_and_the_tables_keys():
     assert t.column("track").to_pylist() == ["t1"]
     c = infl.check(rows, "m.influences.parquet")
     assert c["count"] == 1 and "crew-skill" in c["notRecorded"] and c["sidecar"] == "m.influences.parquet"
+
+
+def test_a_battle_with_nothing_wrong_still_gets_its_side_file_empty():
+    # The empty file says the battle was read for influences: 3DHeat says "nothing affected this shot".
+    t = infl.table_of([])
+    assert t.num_rows == 0 and t.schema.metadata[infl.FORMAT_KEY] == infl.FORMAT
+    assert infl.check([], "m.influences.parquet")["sidecar"] == "m.influences.parquet"

@@ -5416,15 +5416,16 @@ def convert(paths: list[Path], out: Path, game: str | None = None, smoothing: bo
         k["weaponName"] = arms.lookup(k.get("weapon") or "")[0]
     doc["objectives"], zone_rows, doc["selfCheck"]["objectives"] = objectives(r, all_lives, doc, game)
     # What helped or hindered the guns (crew and parts hurt or knocked out): a side file, never rows of the table.
+    # Written also when empty: the file says the battle was read for them and nothing was wrong (3DHeat then says
+    # "nothing affected this shot", not "this game's recordings hold nothing").
     infl_rows = influence.rows(row for row in data if row.get("event") == "module")
-    sides = ("messages", "flight", "objectives") + (("influences",) if infl_rows else ())
-    doc["selfCheck"]["influences"] = influence.check(infl_rows, f"{name}.influences.parquet" if infl_rows else "")
+    sides = ("messages", "flight", "objectives", "influences")
+    doc["selfCheck"]["influences"] = influence.check(infl_rows, f"{name}.influences.parquet")
     doc["selfCheck"]["completeness"] = completeness(r, [f"{name}.{w}.parquet" for w in sides])
     doc["selfCheck"]["mapSide"] = map_sides(data, doc["objectives"], doc["battle"].get("gameMode") or "",
                                             doc["selfCheck"]["objectives"].get("teams") or {})
     pq.write_table(heat3d_check.stamp(table(data), doc, "warthunder"), tpath, compression="snappy", row_group_size=256_000)
     pq.write_table(objectives_table(zone_rows), folder / f"{name}.objectives.parquet", compression="zstd")
-    if infl_rows:
-        pq.write_table(influence.table_of(infl_rows), folder / f"{name}.influences.parquet", compression="zstd")
+    pq.write_table(influence.table_of(infl_rows), folder / f"{name}.influences.parquet", compression="zstd")
     jpath.write_text(json.dumps(doc, indent=1, ensure_ascii=False), encoding="utf-8")
     return tpath, jpath
