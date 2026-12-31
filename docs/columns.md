@@ -6,7 +6,7 @@ nav_order: 91
 # Column list
 
 This page is generated from the code by `tools/gen_docs_reference.py`; do not edit it by hand.
-What each column means is on [The table](table.md). The table has **162 columns**:
+What each column means is on [The table](table.md). The table has **225 columns**:
 
 | # | Column | Type |
 |---|---|---|
@@ -112,63 +112,126 @@ What each column means is on [The table](table.md). The table has **162 columns*
 | 100 | `destroyedParts` | text |
 | 101 | `damagedFrom` | text |
 | 102 | `ammoBelt` | text |
-| 103 | `rpm` | decimal |
-| 104 | `vx` | decimal |
-| 105 | `vy` | decimal |
-| 106 | `vz` | decimal |
-| 107 | `engine` | text |
-| 108 | `afterburner` | decimal |
-| 109 | `engineCondition` | decimal |
-| 110 | `ammo` | text |
-| 111 | `throttle` | decimal |
-| 112 | `elevator` | decimal |
-| 113 | `aileron` | decimal |
-| 114 | `rudder` | decimal |
-| 115 | `ias` | decimal |
-| 116 | `vario` | decimal |
-| 117 | `fuel` | decimal |
-| 118 | `manifoldPressure` | decimal |
-| 119 | `gear` | decimal |
-| 120 | `oilTemperature` | decimal |
-| 121 | `headTemperature` | decimal |
-| 122 | `turretYaw` | decimal |
-| 123 | `gunPitch` | decimal |
-| 124 | `turrets` | text |
-| 125 | `turretYawRaw` | decimal |
-| 126 | `gunPitchRaw` | decimal |
-| 127 | `viewYaw` | decimal |
-| 128 | `viewPitch` | decimal |
-| 129 | `aimHeading` | decimal |
-| 130 | `aimPitch` | decimal |
-| 131 | `aimDistance` | decimal |
-| 132 | `zoom` | decimal |
-| 133 | `cameraMode` | whole number |
-| 134 | `sensors` | text |
-| 135 | `sensorModes` | text |
-| 136 | `sensorContacts` | text |
-| 137 | `sensorLocks` | text |
-| 138 | `opticX` | decimal |
-| 139 | `opticY` | decimal |
-| 140 | `opticZ` | decimal |
-| 141 | `lockX` | decimal |
-| 142 | `lockY` | decimal |
-| 143 | `lockZ` | decimal |
-| 144 | `sightX` | decimal |
-| 145 | `sightY` | decimal |
-| 146 | `sightZ` | decimal |
-| 147 | `difficulty` | text |
-| 148 | `gameMode` | text |
-| 149 | `cost_fired_sl` | decimal |
-| 150 | `cost_lost_sl` | decimal |
-| 151 | `earn_sl` | decimal |
-| 152 | `earn_rp` | decimal |
-| 153 | `currency` | text |
-| 154 | `econ_basis` | text |
-| 155 | `rewardType` | text |
-| 156 | `won` | whole number |
-| 157 | `matchWon` | whole number |
-| 158 | `round` | whole number |
-| 159 | `roundEndReason` | text |
-| 160 | `mapSide` | whole number |
-| 161 | `mapSideFrom` | text |
-| 162 | `effect` | text |
+| 103 | `damagedHealth` | text |
+| 104 | `moduleState` | text |
+| 105 | `partHealth` | decimal |
+| 106 | `rpm` | decimal |
+| 107 | `vx` | decimal |
+| 108 | `vy` | decimal |
+| 109 | `vz` | decimal |
+| 110 | `engine` | text |
+| 111 | `afterburner` | decimal |
+| 112 | `engineCondition` | decimal |
+| 113 | `ammo` | text |
+| 114 | `throttle` | decimal |
+| 115 | `elevator` | decimal |
+| 116 | `aileron` | decimal |
+| 117 | `rudder` | decimal |
+| 118 | `ias` | decimal |
+| 119 | `vario` | decimal |
+| 120 | `fuel` | decimal |
+| 121 | `manifoldPressure` | decimal |
+| 122 | `gear` | decimal |
+| 123 | `oilTemperature` | decimal |
+| 124 | `headTemperature` | decimal |
+| 125 | `turretYaw` | decimal |
+| 126 | `gunPitch` | decimal |
+| 127 | `turrets` | text |
+| 128 | `turretYawRaw` | decimal |
+| 129 | `gunPitchRaw` | decimal |
+| 130 | `viewYaw` | decimal |
+| 131 | `viewPitch` | decimal |
+| 132 | `aimHeading` | decimal |
+| 133 | `aimPitch` | decimal |
+| 134 | `aimDistance` | decimal |
+| 135 | `zoom` | decimal |
+| 136 | `cameraMode` | whole number |
+| 137 | `sensors` | text |
+| 138 | `sensorModes` | text |
+| 139 | `sensorContacts` | text |
+| 140 | `sensorLocks` | text |
+| 141 | `opticX` | decimal |
+| 142 | `opticY` | decimal |
+| 143 | `opticZ` | decimal |
+| 144 | `lockX` | decimal |
+| 145 | `lockY` | decimal |
+| 146 | `lockZ` | decimal |
+| 147 | `sightX` | decimal |
+| 148 | `sightY` | decimal |
+| 149 | `sightZ` | decimal |
+| 150 | `difficulty` | text |
+| 151 | `gameMode` | text |
+| 152 | `cost_fired_sl` | decimal |
+| 153 | `cost_lost_sl` | decimal |
+| 154 | `earn_sl` | decimal |
+| 155 | `earn_rp` | decimal |
+| 156 | `currency` | text |
+| 157 | `econ_basis` | text |
+| 158 | `rewardType` | text |
+| 159 | `won` | whole number |
+| 160 | `matchWon` | whole number |
+| 161 | `round` | whole number |
+| 162 | `roundEndReason` | text |
+| 163 | `mapSide` | whole number |
+| 164 | `mapSideFrom` | text |
+| 165 | `effect` | text |
+| 166 | `volley` | decimal |
+| 167 | `shells` | decimal |
+| 168 | `unitMetres` | decimal |
+| 169 | `ellipseSide` | decimal |
+| 170 | `ellipseAlong` | decimal |
+| 171 | `targetHow` | text |
+| 172 | `alsoNear` | text |
+| 173 | `targetYaw` | decimal |
+| 174 | `targetLength` | decimal |
+| 175 | `targetBeam` | decimal |
+| 176 | `targetHeight` | decimal |
+| 177 | `aimSide` | decimal |
+| 178 | `aimUp` | decimal |
+| 179 | `leadX` | decimal |
+| 180 | `leadZ` | decimal |
+| 181 | `leadSide` | decimal |
+| 182 | `leadUp` | decimal |
+| 183 | `turnSide` | decimal |
+| 184 | `targetTurned` | decimal |
+| 185 | `turnDegrees` | decimal |
+| 186 | `speedChange` | decimal |
+| 187 | `targetSideSpeed` | decimal |
+| 188 | `viewSide` | decimal |
+| 189 | `viewUp` | decimal |
+| 190 | `hits` | decimal |
+| 191 | `hitsExpected` | decimal |
+| 192 | `hitsBest` | decimal |
+| 193 | `luckJudged` | decimal |
+| 194 | `endsSeen` | decimal |
+| 195 | `salvoHit` | decimal |
+| 196 | `seconds` | decimal |
+| 197 | `toX` | decimal |
+| 198 | `toY` | decimal |
+| 199 | `toZ` | decimal |
+| 200 | `own` | decimal |
+| 201 | `fall` | decimal |
+| 202 | `reason` | text |
+| 203 | `cover` | decimal |
+| 204 | `coverAt` | decimal |
+| 205 | `dispH` | decimal |
+| 206 | `dispV` | decimal |
+| 207 | `fromX` | decimal |
+| 208 | `fromY` | decimal |
+| 209 | `fromZ` | decimal |
+| 210 | `missKind` | text |
+| 211 | `missRole` | text |
+| 212 | `missDistance` | decimal |
+| 213 | `missRight` | decimal |
+| 214 | `missUp` | decimal |
+| 215 | `missFwd` | decimal |
+| 216 | `missPassUp` | decimal |
+| 217 | `impactX` | decimal |
+| 218 | `impactY` | decimal |
+| 219 | `impactZ` | decimal |
+| 220 | `closeX` | decimal |
+| 221 | `closeY` | decimal |
+| 222 | `closeZ` | decimal |
+| 223 | `missCalc` | decimal |
+| 224 | `burst` | decimal |
+| 225 | `missNear` | decimal |

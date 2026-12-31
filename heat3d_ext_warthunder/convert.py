@@ -30,7 +30,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import aiming, arsenal, damage_parts, ecs, economy, heat3d_check, install, mapside, names as vehicle_names, wrpl
+from . import aiming, arsenal, damage_parts, ecs, economy, heat3d_check, install, mapside, names as vehicle_names, part_health, wrpl
 from . import objectives as mission_objectives
 
 #: Vehicle types in the results' crafts_info: which are aircraft, which helicopters, which boats.
@@ -80,7 +80,7 @@ HINTS = {
                   "rollRaw", "targetX", "targetY", "targetZ", "otherVehicle", "otherLife", "hitLocalX", "hitLocalY",
                   "hitLocalZ", "hitDirX", "hitDirY", "hitDirZ", "hitPart", "hitFlag", "hitFlags", "hitOutcome",
                   "hitShell", "calibre", "ammoType", "ammoName", "ammoSlot", "fireId", "fireKind",
-                  "fireLocalX", "fireLocalY", "fireLocalZ", "ammoSource", "ammoConfidence", "ammoSpeedError", "hitPartName", "hitKey", "shellSpeed", "shellValue", "shellPointX", "shellPointY", "shellPointZ", "shellDirX", "shellDirY", "shellDirZ", "shellLocalX", "shellLocalY", "shellLocalZ", "shellLocalDirX", "shellLocalDirY", "shellLocalDirZ", "afterHitMessage", "afterHitFlags", "afterHitValue", "afterHitCount", "damagedPartIds", "damagedParts", "damagedGroups", "crewDamaged", "ammoDamaged", "damagedFlags", "firePart", "fireNode", "partName", "partGroup", "hitPartNumber", "destroyedParts", "damagedFrom", "ammoBelt",
+                  "fireLocalX", "fireLocalY", "fireLocalZ", "ammoSource", "ammoConfidence", "ammoSpeedError", "hitPartName", "hitKey", "shellSpeed", "shellValue", "shellPointX", "shellPointY", "shellPointZ", "shellDirX", "shellDirY", "shellDirZ", "shellLocalX", "shellLocalY", "shellLocalZ", "shellLocalDirX", "shellLocalDirY", "shellLocalDirZ", "afterHitMessage", "afterHitFlags", "afterHitValue", "afterHitCount", "damagedPartIds", "damagedParts", "damagedGroups", "crewDamaged", "ammoDamaged", "damagedFlags", "firePart", "fireNode", "partName", "partGroup", "hitPartNumber", "destroyedParts", "damagedFrom", "damagedHealth", "moduleState", "partHealth", "ammoBelt",
                   "rpm", "vx", "vy", "vz", "engine", "afterburner",
                   "engineCondition", "ammo", "throttle", "elevator", "aileron", "rudder", "ias", "vario", "fuel",
                   "manifoldPressure", "gear", "oilTemperature", "headTemperature", "turretYaw", "gunPitch",
@@ -227,6 +227,9 @@ COLUMNS = [
     ("destroyedParts", "str"),
     ("damagedFrom", "str"),
     ("ammoBelt", "str"),
+    ("damagedHealth", "str"),
+    ("moduleState", "str"),
+    ("partHealth", "f32"),
     ("rpm", "f32"),
     ("vx", "f32"),
     ("vy", "f32"),
@@ -2379,7 +2382,8 @@ def unit_messages(r: Replay) -> list[UnitMessage]:
 UNIT_EVENTS = {
     0xF04B: "dead",          # OnUnitDead: every kill record's victim has one within 2 s (97 of 97, air arcade)
     0xF050: "bailout",       # UnitBailoutResponse
-    0xF033: "repair",        # UnitRepair
+    0xF033: "repair",        # UnitRepair: the whole unit made new; every unit gets one as it spawns (SPAWN_RESET), so
+                             # on the ground it is no repair at all; an aircraft's later ones are on an airfield
     0xF054: "rearm",         # UnitRearm
     0xF0BD: "bullet_rearm",  # UnitBulletRearm
     0xD046: "reload",        # UnitReloadGun
@@ -2464,6 +2468,9 @@ def _unrotate(s: Sample, v: tuple[float, float, float]) -> tuple[float, float, f
 #: within DAMAGED_WINDOW s, the one that did most.
 OUTCOME_RANK = {"kill": 4, "critical": 3, "penetration": 2, "nonpenetration": 1, "splash": 0, "": 0}
 DAMAGED_WINDOW = 0.05
+#: A unit's first UnitRepair within so many s of its creation is its spawn, not a repair (39 battles: 2,091 of 2,095 on
+#: tanks, 580 of 605 on aircraft, a median 0 s after it).
+SPAWN_RESET = 60.0
 
 
 def _part_names(parts: "damage_parts.PartOrder | None", vehicle: str, ids: list[int]) -> list[str]:
@@ -2575,6 +2582,7 @@ def unit_rows(r: Replay, msgs: list[UnitMessage], all_lives: list[Life],
                 damaged[(m.uid, round(m.t, 4))].append((m.t, d["part"], d["flag"], m))
                 check["partsDamaged"] += 1
     hit_rows: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    repaired: set[int] = set()  # units (their entities) whose first UnitRepair was seen
     for m in msgs:
         if m.mid == 0xF0E9:
             try:
@@ -2671,6 +2679,11 @@ def unit_rows(r: Replay, msgs: list[UnitMessage], all_lives: list[Life],
             out.append(row)
         elif m.mid in UNIT_EVENTS:
             event = UNIT_EVENTS[m.mid]
+            if event == "repair" and m.entity is not None and id(m.entity) not in repaired:
+                repaired.add(id(m.entity))
+                if m.t - m.entity.t <= SPAWN_RESET:
+                    check["spawnResets"] += 1
+                    continue
             check[event] += 1
             life, s = where(m.uid, m.t)
             if s is not None:
@@ -2715,9 +2728,90 @@ def unit_rows(r: Replay, msgs: list[UnitMessage], all_lives: list[Life],
             check["damageListsOwnRow"] += 1
         else:
             check["damageListsWithoutPlace"] += 1
-    _destroyed_on_hits(r, hit_rows, {uid for uid, _ in damaged}, parts, check)
+    followed, module_rows, check["partHealth"] = _part_health(msgs, hit_rows, where, parts, taken)
+    out += module_rows
+    _destroyed_on_hits(r, hit_rows, {uid for uid, _ in damaged} | followed, parts, check)
     check["ammunition"] = _shot_ammo(r, msgs, shells, arms, launched)
     return out, dict(check)
+
+
+def _part_health(msgs: list[UnitMessage], hit_rows: dict[int, list[dict[str, Any]]], where,
+                 parts: "damage_parts.PartOrder | None",
+                 taken: dict[int, tuple[list[int], list[str], list[int | None]]]) -> tuple[set[int], list[dict[str, Any]], dict[str, int]]:
+    """
+    The health of the units' parts (0xF09A, part_health.py): the uids that have it, a `module` row at the unit for
+    each part damaged, knocked out or working again (`partName`, `moduleState`, `partHealth` 0..1; plates left out),
+    and on the hits what each did to every part: `damagedParts` with, in the same order, the per cent left in
+    `damagedHealth`. A followed unit's hit that hurt no part says so (`damagedFrom` health and no parts).
+    """
+    check: Counter = Counter()
+    units: dict[int, ecs.Entity] = {}
+    uids: dict[int, int] = {}
+
+    def messages():
+        for m in msgs:
+            if m.mid == part_health.MESSAGE and m.entity is not None and m.uid is not None:
+                units[id(m.entity)], uids[id(m.entity)] = m.entity, m.uid
+                yield id(m.entity), m.t, m.body
+
+    histories = part_health.histories(messages(), check)
+    out: list[dict[str, Any]] = []
+    followed: dict[int, list[tuple[float, float]]] = defaultdict(list)
+    lost: dict[int, tuple[dict[str, Any], dict[int, tuple[str, float]]]] = {}
+    for key, history in histories.items():
+        uid, vehicle = uids[key], units[key].class_name.rpartition("/")[2]
+        names = parts.parts(vehicle) if parts else []
+        if len(names) > len(history[0].hp):
+            check["listTooLong"] += 1
+            names = []
+        if names:
+            followed[uid].append((history[0].t, history[-1].t))
+        for c in part_health.changes(history):
+            name = names[c.part] if c.part < len(names) else ""
+            if not name:
+                check["notNamed"] += 1
+                continue
+            group = damage_parts.part_group(name)
+            plate = part_health.is_plate(name, group)
+            by = None
+            if c.state != "repaired":
+                for row in hit_rows.get(uid, []):
+                    dt = abs(row["time"] - c.t)
+                    if dt <= DAMAGED_WINDOW:
+                        rank = (OUTCOME_RANK.get(row.get("hitOutcome") or "", 0), -dt)
+                        if by is None or rank > by[0]:
+                            by = (rank, row)
+            if by is not None and not plate:
+                lost.setdefault(id(by[1]), (by[1], {}))[1][c.part] = (name, c.health)
+            check[f"plates_{c.state}" if plate else c.state] += 1
+            if plate:
+                continue
+            life, s = where(uid, c.t)
+            if s is None:
+                check["withoutPlace"] += 1
+                continue
+            row = {**_row(life, s, "module"), "time": c.t, "partName": name, "partGroup": group,
+                   "moduleState": c.state, "partHealth": round(c.health, 4)}
+            if by is not None:
+                row.update({k: by[1][k] for k in ("hitKey",) if by[1].get(k)}, other=by[1].get("player") or "")
+            out.append(row)
+    for row, hurt in lost.values():
+        ids, names, flags = taken.get(id(row), ([], [], []))
+        ids, names, flags = list(ids), list(names), list(flags)
+        for i, (name, _) in sorted(hurt.items()):
+            if i not in ids:
+                ids.append(i)
+                names.append(name)
+                flags.append(None)
+        row.update(_damage_columns(names, ids, flags), damagedFrom="health",
+                   damagedHealth=",".join(f"{100 * hurt[i][1]:.0f}" if i in hurt else "" for i in ids))
+        check["hits"] += 1
+    for uid, spans in followed.items():
+        for row in hit_rows.get(uid, []):
+            if row.get("damagedParts") is None and any(a <= row["time"] <= b + 1.0 for a, b in spans):
+                row["damagedFrom"] = "health"
+                check["hitsWithoutDamage"] += 1
+    return set(followed), out, dict(check)
 
 
 def _destroyed_on_hits(r: Replay, hit_rows: dict[int, list[dict[str, Any]]], with_lists: set[int],
@@ -4784,6 +4878,10 @@ def summary(r: Replay, all_lives: list[Life], table_rows: list[dict[str, Any]], 
             "speed": "m/s over about two seconds of the track (derived, not in the replay)",
             "heading": "compass degrees, clockwise from north",
             "hits": "rows at the position of the unit hit; 'other' is who hit it, 'weapon' their vehicle",
+            "module": "rows at the unit when one of its parts was damaged, knocked out (moduleState out) or worked again "
+                      "(repaired): partName, partGroup, partHealth 0..1 after it, 'other' whose hit did it",
+            "repair": "rows of an aircraft made whole on an airfield (the message every unit gets as it spawns is left "
+                      "out); a part repaired in the field is a module row",
             "module_destroyed": "rows at the unit; 'weapon' the part's number, 'other' who last hit the unit "
                                 "within 5 s before (empty when no hit record is that close)",
             "hitOutcome": "shot rows on ground units: what the hit did - kill, critical, penetration or "

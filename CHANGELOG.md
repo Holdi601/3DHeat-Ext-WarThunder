@@ -34,6 +34,12 @@
   (`cover`, `coverAt`); a miss is the aim's, the ground's, or not explained by the aim (`reason`). Muzzle height,
   line lift and the hit chance are fitted on 104 battles and checked on halves the fit had not seen
   (docs/aim.md). The viewer's Aim & shells window shows them.
+- What each hit damaged, part by part: the health of every part of a vehicle over time is read (server replays: nearly
+  every player's vehicle; your own replays: your own vehicles). A `shot` lists the parts it damaged with the per cent
+  each had left (`damagedParts`, `damagedHealth`), or says that it damaged none (`damagedFrom` `health`); new `module`
+  rows say when a part was damaged, knocked out and when it worked again (`moduleState`, `partHealth`)
+  (docs/hits.md#part-health-and-repairs).
+- `repair` rows are repairs only: the message every vehicle gets as it spawns no longer counts as one.
 - An extract that writes an empty or broken .glb (or any other empty file) is no longer recorded as
   installed: the map fails with "<file>: empty or broken glTF, not installed", and the status shows such a
   file already in the levels folder as `changed`, so the program offers to extract it again.

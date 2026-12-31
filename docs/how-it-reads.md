@@ -71,12 +71,14 @@ For specialists, the messages read:
 | 0xD047 FmwRpm | the engines' rpm (`rpm`); agrees with the cockpit's rpm gauge |
 | 0xF0B1, 0xF0A0 | `gun_shot` rows: single shots of heavy AA and artillery |
 | 0xF01B, 0xF01C | `fire_start`, `fire_stop` rows: bursts of 40 mm AA guns (a gun firing; a fire on a vehicle is `fire_on`, see [Vehicle fires](hits.md#vehicle-fires)) |
-| 0xF050, 0xF033, 0xF054, 0xF0BD, 0xD046 | `bailout`, `repair`, `rearm`, `bullet_rearm`, `reload` rows |
+| 0xF050, 0xF054, 0xF0BD, 0xD046 | `bailout`, `rearm`, `bullet_rearm`, `reload` rows |
+| 0xF033 | the whole unit made new: every unit gets one as it spawns (left out), an aircraft another on an airfield (a `repair` row) |
+| 0xF09A | the health of all parts of a vehicle: `module` rows and what each hit damaged (see [Part health and repairs](hits.md#part-health-and-repairs)); the format is in `part_health.py` |
 | 0xD0FE ProjectileHitReplay | the recording player's own hits and being hit, with weapon and ammunition, named from the install (`projectileHitReplays`) |
 | 0xF13E, 0xF031 | a hit's visual effect and an effect played on the unit; they come with a hit on the same unit |
 | 0xD041 | one per defensive gun of an aircraft, twice a second; its indices match the gunner weapons of the flight model |
 | 0xD048, 0xF117 | layout read, meaning not known |
-| the rest (0xF09A, 0xD020, 0xF015, 0xF04F, ...) | in the messages sidecar with their unit and fields |
+| the rest (0xD020, 0xF015, 0xF04F, ...) | in the messages sidecar with their unit and fields |
 
 Names are the community's (ShioUmiusi/WTACRP, `tools/wrpl_mpi_names.py`).
 

@@ -173,7 +173,31 @@ penetration). A list with no such hit (an explosion near the vehicle) is a
 | `damagedGroups` | what kinds of part: `crew`, `ammo`, `fuel`, `engine`, `transmission`, `gun`, `turret_drive`, `tracks`, `optics`, `armour`, `equipment`; an aircraft's also `airframe` (fuselage, wings, spars, tail), `controls` (control surfaces, flaps, airbrakes), `rotor`, `gear` |
 | `crewDamaged`, `ammoDamaged` | how many crew members, how many ammunition racks |
 | `destroyedParts` | the modules the hit destroyed (0xF118, `module_destroyed` rows at the same moment), the game's names |
-| `damagedFrom` | `destroyed` where the damaged parts are the destroyed modules (below) |
+| `damagedHealth` | the health each of the `damagedParts` had left after the hit, in per cent and in the same order (`0` knocked out); empty where it is not known |
+| `damagedFrom` | `health` where the parts' health tells what the hit did (below): with no `damagedParts`, the hit is known to have damaged no part. `destroyed` where the damaged parts are the destroyed modules (below) |
+
+### Part health and repairs
+
+The game also sends the health of every part of a vehicle whenever it changes
+(0xF09A). A server replay has it for nearly every vehicle a player drives; a
+replay your own game recorded has it for your own vehicles only. From it come:
+
+- what each hit did to every part, also where no 0xF13A was sent
+  (`damagedParts`, `damagedHealth`, `damagedFrom` `health`);
+- a `module` row at the vehicle whenever one of its parts was damaged, was
+  knocked out or worked again: `partName`, `partGroup`, `moduleState`
+  (`damaged`, `out`, `repaired`), `partHealth` (0 to 1, after the change), and
+  `other`, who hit it at that moment.
+
+A repaired track, a gun that works again and a crew member replaced by another
+are all `repaired`. Health that comes back in small steps is one row, at the
+last step. Armour plates and what lines them have no rows of their own.
+
+The `repair` rows are something else: the game sends that message (0xF033) to
+every vehicle as it spawns, and again only to an aircraft made whole on an
+airfield. The ones of a spawn are left out.
+
+### Destroyed modules and part names
 
 Aircraft get no 0xF13A. What a hit did to one is the modules it destroyed:
 the game sends 0xF118 (`module_destroyed`) for each, by the game's part
