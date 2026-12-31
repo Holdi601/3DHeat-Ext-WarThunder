@@ -775,7 +775,7 @@ def report(path: str | Path, out: Any = None) -> dict[str, Any] | None:
 
 
 SIDECAR = re.compile(r"\.(messages|flight|packets|events|entities|props|units|combatlog|strings|objectives|view|raw|"
-                     r"effects)\.parquet$", re.I)
+                     r"effects|influences)\.parquet$", re.I)
 
 
 def files(paths: Iterable[str | Path]) -> list[Path]:

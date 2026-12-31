@@ -28,7 +28,7 @@ FORMAT = "3dheat"
 FORMAT_VERSION = "1.0"  # major.minor: readers take any minor of their major
 # Sidecar words (docs/converters.md) and the converters' other side tables.
 SIDE_ROLES = ("messages", "flight", "packets", "events", "entities", "props", "units", "combatlog", "strings",
-              "raw", "effects", "objectives", "chat")
+              "raw", "effects", "objectives", "chat", "influences")
 _SIDE = re.compile(rf"^\.({'|'.join(SIDE_ROLES)})\.parquet$", re.I)
 _JSON = re.compile(r"^\.(\w+)\.json$", re.I)
 

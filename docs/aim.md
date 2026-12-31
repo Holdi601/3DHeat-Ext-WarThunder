@@ -67,6 +67,35 @@ bystanders. Team-mates' shells and hits never count.
 The box is a nominal tank (6.5 x 3.3 x 2.4 m) turned by the unit's heading; the path is good to about 1.6 m (the
 fitted spread floor above), so shorter distances are not told apart (`selfCheck.aim.nearAccuracy`).
 
+## What helped or hindered the guns
+
+The side file `<match>.influences.parquet` (in the match's `.3dheat`, role `influences`) says what was wrong with a
+vehicle when it fired. It is never part of the main table, so it adds nothing to the heat, the event lists or the row
+counts. It is read from the parts' health (the `module` rows, [Hits](hits.md)), so a server replay has it for nearly
+every vehicle a player drives and your own replay for your own vehicles.
+
+| In the replay, so written | Changes |
+|---|---|
+| gunner, machine gunner hurt or knocked out | knocked out: the vehicle cannot fire until somebody takes over |
+| loader hurt or knocked out | knocked out: slower reload |
+| commander hurt or knocked out | (no stated change to the guns) |
+| gun (barrel, breech) damaged or knocked out | knocked out: cannot fire until repaired |
+| turret drive damaged or knocked out | slower turret traverse |
+| optics damaged or knocked out | you see worse |
+
+Each row runs from the moment the part lost health until it worked again (repaired, or a crew member replaced), or
+stays open: still so when the vehicle was lost or the file ended. Each life is its own vehicle. The directions are
+the ones the game's makers state; the replay and the unit files give no sizes, so none are written.
+
+**Not in the replay** (`selfCheck.influences.notRecorded`): crew skill and crew level, how much a hurt part changes
+the aim or the reload, the spread while moving (the speed at each shot is in the table; the game publishes no spread
+for it), consumables, and a crew member moving to another seat.
+
+Each row has the main table's `time`, `track`, `player`, `team`, `life`, `uid` and `Vehicle`, and the columns every
+3DHeat converter shares (`inflId` = the part and its state, `inflName`, `inflKind` `crew` or `damage`, `inflEffect`,
+`inflWhat`, `inflFrom`, `inflTo`, `inflSource`, `inflSizeSource`). The row format's version is in the file's
+metadata (`heat3d.influences.version`, now 4).
+
 ## How exact it is
 
 Fitted and checked on 104 local battles (14,058 shots with a target, 8,277 hits):

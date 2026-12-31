@@ -193,7 +193,7 @@ def parse(name) -> Name | None:
 
 _ENDS = re.compile(r"\.(?:3dheat|parquet|json|jsonl|gz|csv|txt)$", re.I)
 _ROLES = ("match", "meta", "units", "entities", "events", "props", "packets", "strings", "view", "combatlog", "messages",
-          "effects", "summary", "objectives", "flight", "tracks", "damage", "chat")
+          "effects", "summary", "objectives", "flight", "tracks", "damage", "chat", "influences")
 
 
 def stem_of(name: str) -> str:

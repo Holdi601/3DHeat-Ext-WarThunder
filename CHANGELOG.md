@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.14.0
+
+- **See what was wrong with your tank when you fired.** A hurt or knocked-out gunner, loader or commander, a damaged
+  gun, turret drive or sight, from when it happened until it worked again. Needs a newer 3DHeat to be shown; convert
+  older matches again to get it.
+
+### Details
+
+- `<match>.influences.parquet` (role `influences` in the .3dheat, row format 4 in the file's metadata), never rows
+  of the main table: one row per part and state from the parts' health (`module` rows), each life on its own.
+  Directions only where the game's makers state them; no sizes. `selfCheck.influences` names the file and lists what
+  a replay does not hold (crew skill and level, how much a hurt part changes the aim, the spread while moving,
+  consumables).
+
 ## 0.13.0
 
 - **See why a tank shot missed.** For every main gun shot: where the gun pointed, where the shell went, and whether
