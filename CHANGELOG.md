@@ -6,6 +6,8 @@
   the aim or the ground was the reason. Needs 3DHeat 0.3.0 to be shown; convert older matches again to get it.
 - **See the shells that narrowly missed you.** How far they passed or how short they fell, on which side, and who
   fired them.
+- **See what each hit broke, and when you could drive and shoot again.** Convert older matches again to get it. Your
+  own replays hold this for your own vehicles, server replays for nearly everyone's.
 - **Trees and bushes look like the game's.** They have their bark and leaves instead of plain colours. Extract your
   maps again to get this.
 - **Every conversion tells you whether it is complete.** It looks for missing players, impossible positions, missing
