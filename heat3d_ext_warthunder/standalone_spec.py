@@ -16,7 +16,7 @@ from pathlib import Path
 
 from . import __version__
 from .app import paths
-from .app.spec import Check, GameSpec, Input, MapSource, Replays, Spec, Task
+from .app.spec import Check, GameSpec, Input, MapSource, Replays, Spec, Task, game_folders
 
 
 def _find(given: str | None) -> Path | None:
@@ -170,6 +170,12 @@ def _replay_info(path: Path) -> dict:
     return info(path)
 
 
+def _game_args() -> list[str]:
+    """`--game <folder>` of the install the user chose (or the one found): the converter reads names and numbers there."""
+    game = game_folders(SPEC).get("warthunder")
+    return ["--game", str(game)] if game else []
+
+
 SPEC = Spec(
     id="heat3d-warthunder",
     name="3DHeat War Thunder",
@@ -197,11 +203,12 @@ SPEC = Spec(
         "replays", "Convert replays",
         [Input("src", "Folder with .wrpl replays", "folder"),
          Input("out", "Where the matches go", "folder", default=lambda levels: str(paths.converted_dir("warthunder")))],
-        lambda v, levels: ["heat3d-wt-replay", v["src"], "-o", v["out"]],
+        lambda v, levels: ["heat3d-wt-replay", v["src"], "-o", v["out"], *_game_args()],
         help="each battle becomes one .3dheat file the viewer opens",
     )],
     min_free_gb=5.0,
-    replays=Replays("warthunder", (".wrpl",), lambda r, out: ["heat3d-wt-replay", str(r), "-o", str(out)], info=_replay_info),
+    replays=Replays("warthunder", (".wrpl",), lambda r, out: ["heat3d-wt-replay", str(r), "-o", str(out), *_game_args()],
+                    info=_replay_info),
     notice="Not affiliated with or endorsed by Gaijin Entertainment.",
 )
 
